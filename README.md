@@ -17,15 +17,19 @@ A viewer-side Chrome extension prototype for **draft English subtitles on author
 
 ## Tested player compatibility
 
-The following player types have been tested successfully in desktop Chrome on macOS (December 25, 2026). These are specific successful trials, not blanket guarantees for every video or browser.
+Real desktop Chrome on macOS, December 25, 2026. These are individual tests of the indicated player layouts, not guarantees for every video or browser. Offline tests use labeled sample captions and do not contact IRIS 5.
 
 | Website / player | Status | Observed behavior |
 | --- | --- | --- |
-| Local HTML5 video player (localhost) | Confirmed | A short ASL sample was captured, translated by IRIS 5, and displayed as a caption on the original player. |
-| [YouTube](https://www.youtube.com) (regular web video player) | Confirmed | A short trial displayed an English caption on the original YouTube player. No YouTube-specific integration or publishing access was required. |
-| [MDN direct HTML5 MP4](https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4) | Offline demo confirmed (v0.2.4) | A 5-second silent video captured with a 10-second selection, replayed sample cues at bottom and top. No translation request. |
+| Local HTML5 player (localhost) | Live + offline confirmed | Owner reported short ASL capture and IRIS 5 caption display. v0.3.0 offline test captured two consecutive six-second segments and exported six timed, editable demo cues. |
+| [YouTube](https://www.youtube.com/watch?v=TwwryRXeJ5I) (regular watch page) | Live + offline confirmed | Owner reported live output earlier. v0.3.0 captured 10 seconds (3.813–13.822 s), replayed native sample cues and paused at the end. |
+| [Vimeo](https://vimeo.com/236432490) (regular watch page) | Offline confirmed | v0.3.0 captured 10 seconds (0.016–10.019 s); native caption playback worked. Bottom captions can overlap Vimeo's controls; Top is unobstructed. |
+| [TikTok](https://www.tiktok.com/@scarlet_may.1/video/6891028591107263749) (standalone video page) | Partial: capture/export | Captured 10 seconds (6.227–16.240 s) and replayed the source. A second short video also captured and exported three valid demo SRT cues. Native captions were not visible at either top or bottom on the two tested pages. |
+| [Dailymotion](https://www.dailymotion.com/video/x829yw0) (regular watch page) | Not supported in tested layout | Video plays inside a cross-origin geo.dailymotion.com iframe; current top-level extension cannot access it. |
+| [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Whole_Earth,_Night.ogv) (media player modal) | Blocked in tested layout | Video plays, but Chrome denies readable canvas pixels. SignSide correctly refuses capture; no bypass. |
+| [MDN direct HTML5 MP4](https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4) | Offline confirmed (v0.2.4) | Five-second silent video captured with a ten-second selection, replayed sample cues at bottom and top. |
 
-The v0.3.0 offline demo export was verified in real Chrome: two consecutive six-second captures yielded one edited six-cue SRT on the original video timeline. Live IRIS 5 SRT export and translation/timing accuracy still need real-browser validation. Other websites, embedded cross-origin players, DRM/protected streams, live streams, other browsers, and other YouTube video layouts remain unverified. Always use authorized footage, follow each site's terms, and confirm permission to share the captured clip with Sign-Speak before sending. A successful technical test does not establish rights to use all videos from a site.
+The v0.3.0 offline demo export was verified in real Chrome. Live IRIS 5 multi-segment SRT export and translation/timing accuracy still need real-browser validation. Other layouts, DRM/protected streams, live streams and other browsers remain unverified or unsupported. Always use authorized footage, follow each site's terms, and confirm permission to share a captured clip with Sign-Speak before sending. A successful technical test does not establish rights to use all videos from a site.
 
 ## What is and isn't captured
 We draw only the HTML5 video element to a temporary canvas, not the tab, its audio, its comments, or the rest of the page. The extension does not write clips to disk. Unsent preview clips are discarded on source change, discard, send or close; an in-flight upload may briefly hold bytes in memory. Sign-Speak receives the selected clip only after explicit confirmation; its [customer terms](https://www.sign-speak.com/legal/customer) and your configured retention policy are separate from local behavior. This is not a promise of zero provider retention.
