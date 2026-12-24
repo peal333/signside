@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "SignSide",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "description": "Preview timed English captions on authorized ASL web videos.",
   "minimum_chrome_version": "121",
   "permissions": [

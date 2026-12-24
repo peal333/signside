@@ -8,7 +8,7 @@ function fixture(){
   const nodes=new Map(),frames=new Map(),calls=[],tracks=[],observers=[];
   let i=0,now=0,finish,fail;
   const flight=new Promise((resolve,reject)=>{finish=resolve;fail=reject;});
-  const player=Object.assign(new EventTarget(),{clientWidth:720,clientHeight:400,readyState:4,videoWidth:720,videoHeight:400,playbackRate:1,paused:true,isConnected:true,currentSrc:"https://site.test/a.mp4",currentTime:12,duration:55,muted:false,
+  const player=Object.assign(new EventTarget(),{clientWidth:720,clientHeight:400,readyState:4,videoWidth:720,videoHeight:400,playbackRate:1,paused:true,isConnected:true,currentSrc:"https://site.test/a.mp4",currentTime:12,duration:55,ended:false,muted:false,
     getBoundingClientRect(){return {width:720,height:400,left:0,top:0,right:720,bottom:400};},
     play(){this.paused=false;return Promise.resolve();},pause(){this.paused=true;this.dispatchEvent(new Event("pause"));},contains(){return false;},
     addTextTrack(){const t={cues:[],addCue(c){this.cues.push(c)},removeCue(c){this.cues=this.cues.filter(x=>x!==c)}};tracks.push(t);return t;}
@@ -34,7 +34,7 @@ function fixture(){
     await tick();
     if(finishNormally){player.currentTime=18;now=6000;for(const fn of frames.values())fn();await work;}return {work};
   }
-  return {node,player,tracks,calls,window,location,finish,fail,capture,tick,stopped:()=>stopped,mutate:records=>observers.filter(x=>!x.disconnected).forEach(x=>x.cb(records))};
+  return {node,player,tracks,calls,window,location,finish,fail,capture,tick,setElapsed:ms=>{now=ms;},stopped:()=>stopped,mutate:records=>observers.filter(x=>!x.disconnected).forEach(x=>x.cb(records))};
 }
 test("navigation during capture stops tracks and leaves no Send preview",async()=>{
   const f=fixture(),{work}=await f.capture(false);
@@ -113,4 +113,26 @@ test("caption display wraps within a narrower box and moves without changing tim
   assert.deepEqual([cue.startTime,cue.endTime,cue.text],before);
   f.node("caption-position").value="bottom";f.node("caption-position").onchange();
   assert.equal(cue.line,-2);assert.equal(f.calls.filter(x=>x.type==="recognize").length,1);
+});
+
+test("normal end-of-media pause before ended preserves the short offline capture",async()=>{
+  const f=fixture();f.node("mode").value="demo";
+  f.player.duration=17;const {work}=await f.capture(false);
+  f.player.currentTime=17;f.player.ended=true;f.setElapsed(5000);
+  // Chrome may dispatch pause before ended on natural completion.
+  f.player.pause();f.player.dispatchEvent(new Event("ended"));await work;
+  assert.equal(f.node("results").hidden,false);
+  assert.equal(f.node("export").disabled,true);
+  assert.match(f.node("status").textContent,/Offline demo/);
+  assert.equal(f.tracks[0].cues.length,3);
+  assert.equal(f.tracks[0].cues[0].startTime,12);
+  assert.equal(f.tracks[0].cues[2].endTime,17);
+  assert.equal(f.calls.length,0);
+});
+test("a mid-video pause is not accepted as normal completion",async()=>{
+  const f=fixture();f.node("mode").value="demo";const {work}=await f.capture(false);
+  f.player.currentTime=14;f.setElapsed(2000);f.player.pause();await work;
+  assert.match(f.node("status").textContent,/Playback paused unexpectedly/);
+  assert.equal(f.node("results").hidden,true);
+  assert.equal(f.tracks.length,0);
 });
