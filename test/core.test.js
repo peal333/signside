@@ -57,3 +57,11 @@ test("bounded polling; no retry on failed job; no key types other than publishab
   assert(isPublishableKey("s8k_pk_example-1"));
   for(const key of ["s8k_sk_x","s8k_admin_x","s8k_pk_a\nb","legacy"])assert.equal(isPublishableKey(key),false);
 });
+
+test("validate allowed capture presets and bound custom duration",()=>{
+  for(const n of [5,10,15,30,60])assert.equal(c.durationSeconds(String(n),""),n);
+  for(const n of [2,6,17,90,120])assert.equal(c.durationSeconds("custom",String(n)),n);
+  for(const n of ["","1","121","1.5","NaN","Infinity"])assert.throws(()=>c.durationSeconds("custom",n),/whole-number duration/);
+  assert.throws(()=>c.durationSeconds("6",""),/supported capture duration/);
+  assert.equal(c.maxClipBytes,20000000);
+});

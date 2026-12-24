@@ -1,3 +1,4 @@
+import "./core.js";
 import {recognize} from "./api.js";
 import {createKeyStore} from "./key-store.js";
 const keys=createKeyStore(chrome.storage);
@@ -25,9 +26,9 @@ chrome.runtime.onMessage.addListener((m,s,reply)=>{
     const {key:apiKey,remember}=await keys.get();
     if(m.type==="has-key")return trustedOptions(s)?{available:!!apiKey,remember}:{available:!!apiKey};
     if(!apiKey)throw Error("Set a publishable key in SignSide options before sending.");
-    if(m.confirmed!==true||typeof m.data!=="string"||m.data.length<32||m.data.length>6000000||!/^[A-Za-z0-9+/]+={0,2}$/.test(m.data))throw Error("Invalid clip or missing confirmation.");
+    if(m.confirmed!==true||typeof m.data!=="string"||m.data.length<32||m.data.length>Math.ceil(globalThis.SignSideCore.maxClipBytes/3)*4||!/^[A-Za-z0-9+/]+={0,2}$/.test(m.data))throw Error("Invalid clip or missing confirmation.");
     const payload=m.data; m.data=null;
-    return await recognize({key:apiKey,payload,signal:AbortSignal.timeout(95000)});
+    return await recognize({key:apiKey,payload,signal:AbortSignal.timeout(180000)});
   })().then(result=>reply({ok:true,...result}), e=>reply({ok:false,error:e.message||"Unexpected extension error."}));
   return true;
 });

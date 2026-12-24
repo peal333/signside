@@ -6,7 +6,7 @@ host.style.cssText="all:initial;position:fixed;right:16px;top:16px;z-index:21474
 const root=host.attachShadow({mode:"closed"});
 root.innerHTML=`<style>
 * {box-sizing:border-box} #panel {width:min(360px,calc(100vw - 32px));max-height:calc(100dvh - 32px);overflow:auto;background:#102228;color:#effaf7;border:1px solid #52757b;border-radius:14px;box-shadow:0 12px 36px #0019;padding:16px;font:15px/1.45 system-ui,sans-serif;color-scheme:dark}
-h2 {font-size:22px;margin:0;letter-spacing:-.04em} header {display:flex;align-items:center;justify-content:space-between} p {margin:10px 0} .dim{color:#c1d8d5} button,select,textarea {font:inherit;min-height:38px;border-radius:8px;border:1px solid #52757b;padding:6px 10px;color:inherit;background:#173138} button:disabled{opacity:.55} button:not(:disabled){cursor:pointer} button:focus-visible, input:focus-visible, select:focus-visible{outline:2px solid #ffcf8b;outline-offset:2px} .primary{background:#a3eddc;color:#062924;border-color:#a3eddc;font-weight:700} .row{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px} .row label{flex:1} label{display:block} label select{display:block;width:100%;margin-top:4px} [hidden]{display:none!important} #status{color:#ffddad;min-height:1.4em} #preview{width:100%;max-height:150px;margin-top:8px;background:#041419} small{display:block;margin-top:8px}
+h2 {font-size:22px;margin:0;letter-spacing:-.04em} header {display:flex;align-items:center;justify-content:space-between} p {margin:10px 0} .dim{color:#c1d8d5} button,select,input,textarea {font:inherit;min-height:38px;border-radius:8px;border:1px solid #52757b;padding:6px 10px;color:inherit;background:#173138} button:disabled{opacity:.55} button:not(:disabled){cursor:pointer} button:focus-visible, input:focus-visible, select:focus-visible{outline:2px solid #ffcf8b;outline-offset:2px} .primary{background:#a3eddc;color:#062924;border-color:#a3eddc;font-weight:700} .row{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px} .row label{flex:1} label{display:block} label select,label input{display:block;width:100%;margin-top:4px} [hidden]{display:none!important} #status{color:#ffddad;min-height:1.4em} #preview{width:100%;max-height:150px;margin-top:8px;background:#041419} small{display:block;margin-top:8px}
 #cue-list {margin-top:14px;border-top:1px solid #52757b;padding-top:10px}
 .cue-editor {margin-top:10px;padding-bottom:10px;border-bottom:1px solid #35535a}
 .cue-editor label {font-size:12px;color:#c1d8d5;margin-bottom:4px}
@@ -16,7 +16,8 @@ h2 {font-size:22px;margin:0;letter-spacing:-.04em} header {display:flex;align-it
 </style><div id="panel" aria-label="SignSide caption controls">
 <header><h2>SignSide</h2><button id="close" type="button" aria-label="Close SignSide">Close</button></header>
 <p class="dim">Build a timed English caption draft from short ASL segments. Capture starts at the player's current time. Audio is never recorded.</p>
-<div class="row"><label>Segment length<select id="duration"><option value="6">6 seconds</option><option value="10" selected>10 seconds</option><option value="15">15 seconds</option></select></label><label>Mode<select id="mode"><option value="demo">Offline demo</option><option value="live">Sign-Speak IRIS 5</option></select></label></div>
+<div class="row"><label>Segment length<select id="duration"><option value="5">5 seconds</option><option value="10" selected>10 seconds</option><option value="15">15 seconds</option><option value="30">30 seconds</option><option value="60">60 seconds</option><option value="custom">Custom</option></select></label><label>Mode<select id="mode"><option value="demo">Offline demo</option><option value="live">Sign-Speak IRIS 5</option></select></label></div>
+<div id="custom-row" hidden><label>Custom duration (seconds)<input id="custom-duration" type="number" min="2" max="120" step="1" value="20"></label></div><small class="dim">Longer clips use more credits. Capture is limited to 120 seconds and 20 MB; playback ending earlier stops the capture.</small>
 <div class="row"><button class="primary" id="capture">Capture segment</button><button id="settings">API key</button></div>
 <div id="review" hidden><video id="preview" controls muted playsinline aria-label="Temporary captured clip preview"></video><p class="dim" id="send-notice">Only send clips you have permission to process and share. Clicking Send uploads this preview to Sign-Speak and may use credits. The provider has separate retention terms.</p><div class="row"><button class="primary" id="send" aria-describedby="send-notice" disabled>Send clip to Sign-Speak</button><button id="discard">Discard</button></div></div>
 <p id="status" role="status"></p><div class="row" id="results" hidden><button class="primary" id="replay">Replay on player</button><button id="export">Export SRT</button><button id="clear">Clear captions</button><label>Caption position<select id="caption-position"><option value="bottom" selected>Bottom</option><option value="top">Top</option></select></label><label>Caption display<select id="caption-display"><option value="auto" selected>Auto</option><option value="native">Native</option><option value="overlay">Overlay</option></select></label></div>
@@ -89,7 +90,7 @@ function watchSource(video){
 }
 globalThis.SignSidePanel={toggle(){if(host.style.display==="none"){host.style.display="block";if(!busy&&!installed.length)say("Ready. Choose a mode and capture a short segment.");}else close();}};
 function lock(on){
-  busy=on;q("capture").disabled=on;q("mode").disabled=on;q("duration").disabled=on;
+  busy=on;q("capture").disabled=on;q("mode").disabled=on;q("duration").disabled=on;q("custom-duration").disabled=on;
   q("send").disabled=on||!prepared;q("discard").disabled=on;
   q("replay").disabled=on||!installed.length;q("export").disabled=on||!installed.length;
   q("clear").disabled=on;q("caption-position").disabled=on;q("caption-display").disabled=on;
@@ -149,7 +150,7 @@ async function record(v,seconds,live,signal){
         const length=stopAt-start;
         if(bad||length<1.5||Math.abs((performance.now()-wall)/1000-length)>1.2){reject(Error(bad||"Clip timing could not be aligned. Try again without seeking or pausing."));return;}
         const blob=new Blob(chunks,{type:recorder.mimeType});
-        if(blob.size<100||blob.size>4000000){reject(Error("Capture was empty or exceeded the 4 MB limit."));return;}
+        if(blob.size<100||blob.size>core.maxClipBytes){reject(Error("Capture was empty or exceeded the 20 MB limit. Try a shorter segment."));return;}
         resolve({blob,offset:start,duration:length,video:v,source});
       };
       signal.addEventListener("abort",abort,{once:true});document.addEventListener("visibilitychange",visibility);
@@ -284,13 +285,14 @@ q("capture").onclick=async()=>{
   dispose();const live=q("mode").value==="live";lock(true);
   const controller=new AbortController();captureAbort=controller;
   try{
+    const duration=core.durationSeconds(q("duration").value,q("custom-duration").value);
     if(live&&!(await request({type:"has-key"})).available)throw Error("Add your own Sign-Speak API key or switch to Offline demo.");
     if(controller.signal.aborted)return;
     const v=pickVideo();
     if(!session||session.video!==v||!stillOriginal(session)){
       stopWatching?.();stopWatching=null;session=null;clear();watchSource(v);
     }
-    const state=session,duration=Number(q("duration").value);
+    const state=session;
     if(core.overlaps(ranges,v.currentTime,Math.min(v.currentTime+duration,v.duration)))
       throw Error("This selection overlaps an earlier capture. Seek to an uncaptured part; your captions are kept.");
     q("results").dataset.replaying="no";
@@ -309,7 +311,14 @@ q("mode").onchange=()=>{
   stopSession();dispose();clear();
   q("hint").textContent=q("mode").value==="live"?"Only the selected video clip goes to Sign-Speak after you confirm. A live request may consume quota.":"Offline demo captions are sample text, not a translation.";say("Ready.")
 };
-q("duration").onchange=()=>{if(prepared)dispose();say("Ready to capture another segment.")};
+function durationChanged(){
+  if(prepared)dispose();
+  q("custom-row").hidden=q("duration").value!=="custom";
+  try{core.durationSeconds(q("duration").value,q("custom-duration").value);say("Ready to capture another segment.");}
+  catch(e){say(e.message);}
+}
+q("duration").onchange=durationChanged;
+q("custom-duration").onchange=durationChanged;
 q("send").onclick=async event=>{
   if(event?.isTrusted!==true||busy||!prepared||q("send").disabled)return;
   const state=session;

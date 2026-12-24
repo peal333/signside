@@ -6,11 +6,11 @@ const source=readFileSync(new URL("../content.js",import.meta.url),"utf8");
 const core=readFileSync(new URL("../core.js",import.meta.url),"utf8");
 function fixture(){
   const nodes=new Map(),frames=new Map(),calls=[],tracks=[],observers=[];
-  let i=0,now=0,finish,fail,opacity="1";
+  let i=0,now=0,finish,fail,opacity="1",blobSize=256;
   const appended=[];
   const downloads=[],objects=new Map();let urlCounter=0;
   const mockURL={createObjectURL(blob){const key="blob:mock-"+(++urlCounter);objects.set(key,blob);return key;},revokeObjectURL(key){objects.delete(key)}};
-  const element=id=>({value:id==="mode"?"live":id==="caption-display"?"auto":"6",style:{},hidden:true,dataset:{},children:[],remove(){this.removed=true;},removeAttribute(n){delete this[n];},load(){},append(...children){this.children.push(...children)},replaceChildren(...children){this.children=children},click(){if(this.download)downloads.push({name:this.download,blob:objects.get(this.href)})}});
+  const element=id=>({value:id==="mode"?"live":id==="caption-display"?"auto":id==="duration"?"custom":"6",style:{},hidden:true,dataset:{},children:[],remove(){this.removed=true;},removeAttribute(n){delete this[n];},load(){},append(...children){this.children.push(...children)},replaceChildren(...children){this.children=children},click(){if(this.download)downloads.push({name:this.download,blob:objects.get(this.href)})}});
   const player=Object.assign(new EventTarget(),{clientWidth:720,clientHeight:400,readyState:4,videoWidth:720,videoHeight:400,playbackRate:1,paused:true,isConnected:true,currentSrc:"https://site.test/a.mp4",currentTime:12,duration:55,ended:false,muted:false,
     getBoundingClientRect(){return {width:720,height:400,left:0,top:0,right:720,bottom:400};},
     play(){this.paused=false;return Promise.resolve();},pause(){this.paused=true;this.dispatchEvent(new Event("pause"));},contains(){return false;},
@@ -24,7 +24,7 @@ function fixture(){
     return Object.assign(element(tag),{attachShadow(){return this.shadow={getElementById:node,children:[],append(el){this.children.push(el)}}}});
   }});
   const window=new EventTarget(),location={href:"https://site.test/a"};
-  class MediaRecorder{static isTypeSupported(){return true;} constructor(){this.state="inactive";this.mimeType="video/mp4";}start(){this.state="recording";}stop(){this.state="inactive";queueMicrotask(()=>{this.ondataavailable({data:new Blob([new Uint8Array(256)])});this.onstop();});}}
+  class MediaRecorder{static isTypeSupported(){return true;} constructor(){this.state="inactive";this.mimeType="video/mp4";}start(){this.state="recording";}stop(){this.state="inactive";queueMicrotask(()=>{this.ondataavailable({data:new Blob([new Uint8Array(blobSize)])});this.onstop();});}}
   class FileReader{readAsDataURL(){queueMicrotask(()=>{this.result="data:video/mp4;base64,AAAB";this.onload();});}}
   class Observer{constructor(cb){this.cb=cb;observers.push(this);}observe(){}disconnect(){this.disconnected=true;}}
   const s=vm.createContext({chrome:{runtime:{async sendMessage(m){
@@ -35,9 +35,9 @@ function fixture(){
   async function capture(finishNormally=true){
     const start=player.currentTime,work=node("capture").onclick();
     await tick();
-    if(finishNormally){player.currentTime=start+6;now+=6000;for(const fn of frames.values())fn();await work;}return {work};
+    if(finishNormally){const seconds=Number(node("duration").value==="custom"?node("custom-duration").value:node("duration").value);player.currentTime=start+seconds;now+=seconds*1000;for(const fn of frames.values())fn();await work;}return {work};
   }
-  return {node,player,tracks,calls,window,location,downloads,appended,setOpacity:v=>{opacity=v;},finish:(...a)=>finish(...a),fail:(...a)=>fail(...a),capture,tick,setElapsed:ms=>{now=ms;},stopped:()=>stopped,mutate:records=>observers.filter(x=>!x.disconnected).forEach(x=>x.cb(records))};
+  return {node,player,tracks,calls,window,location,downloads,appended,setOpacity:v=>{opacity=v;},setBlobSize:n=>{blobSize=n;},finish:(...a)=>finish(...a),fail:(...a)=>fail(...a),capture,tick,setElapsed:ms=>{now=ms;},stopped:()=>stopped,mutate:records=>observers.filter(x=>!x.disconnected).forEach(x=>x.cb(records))};
 }
 test("navigation during capture stops tracks and leaves no Send preview",async()=>{
   const f=fixture(),{work}=await f.capture(false);
@@ -257,4 +257,44 @@ test("native default and explicit renderer selection do not duplicate captions",
   f.node("caption-display").value="native";f.node("caption-display").onchange();
   assert.equal(f.tracks[0].mode,"showing");assert.equal(overlay.style.display,"none");
   f.node("clear").onclick();assert.equal(overlay.removed,true);
+});
+
+test("duration presets include 5, 10, 15, 30, 60 with default 10 and a custom numeric field",()=>{
+  assert.match(source,/<option value="5">5 seconds<\/option><option value="10" selected>10 seconds<\/option><option value="15">15 seconds<\/option><option value="30">30 seconds<\/option><option value="60">60 seconds<\/option><option value="custom">Custom<\/option>/);
+  assert.match(source,/id="custom-duration" type="number" min="2" max="120" step="1"/);
+});
+test("30, 60 and custom 90 seconds create complete offline timed drafts",async()=>{
+  for(const [preset,custom,length] of [["30","6",30],["60","6",60],["custom","90",90]]){
+    const f=fixture();f.node("mode").value="demo";f.player.duration=132;
+    f.node("duration").value=preset;f.node("custom-duration").value=custom;f.node("duration").onchange();
+    assert.equal(f.node("custom-row").hidden,preset!=="custom");
+    await f.capture();assert.equal(f.tracks[0].cues[0].startTime,12);
+    assert.equal(f.tracks[0].cues[2].endTime,12+length);
+    assert.equal(f.calls.length,0);
+  }
+});
+test("reject invalid custom duration before recording or contacting provider",async()=>{
+  const f=fixture();f.node("duration").value="custom";
+  for(const value of ["","1","121","3.5","not a number"]){
+    f.node("custom-duration").value=value;f.node("custom-duration").onchange();
+    await f.node("capture").onclick();
+    assert.match(f.node("status").textContent,/whole-number duration/);
+    assert.equal(f.calls.length,0);assert.equal(f.stopped(),0);
+  }
+});
+test("changing custom or preset duration discards unsent preview without sending",async()=>{
+  const f=fixture();await f.capture();assert.equal(f.node("review").hidden,false);
+  f.node("custom-duration").value="20";f.node("custom-duration").onchange();
+  assert.equal(f.node("review").hidden,true);assert.equal(f.node("send").disabled,true);
+  await f.node("send").onclick({isTrusted:true});
+  assert.equal(f.calls.filter(x=>x.type==="recognize").length,0);
+});
+
+test("long recording accepts a nine MB clip and rejects clips over twenty MB",async()=>{
+  const f=fixture();f.player.duration=200;f.node("duration").value="60";f.setBlobSize(9000000);await f.capture();
+  assert.equal(f.node("review").hidden,false);assert.equal(f.node("send").disabled,false);
+  f.node("discard").onclick();f.player.currentTime=0;f.setBlobSize(20000001);await f.capture();
+  assert.equal(f.node("review").hidden,true);assert.equal(f.node("send").disabled,true);
+  assert.match(f.node("status").textContent,/20 MB limit/);
+  assert.equal(f.calls.filter(x=>x.type==="recognize").length,0);
 });

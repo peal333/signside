@@ -67,6 +67,19 @@ test("worker accepts key changes only from options and returns no key to content
   assert.deepEqual(await call({type:"has-key"},options),{ok:true,available:false,remember:true});
   assert.deepEqual(await call({type:"set-key",key:dummy,remember:true},options),{ok:true});
   assert.deepEqual(await call({type:"has-key"},page),{ok:true,available:true});
+  const originalFetch=globalThis.fetch;let requestCount=0;
+  globalThis.fetch=async(url,options)=>{
+    requestCount++;
+    assert.equal(options.method,"POST");
+    assert.equal(JSON.parse(options.body).input.data.length,12000000);
+    return new Response(JSON.stringify({id:"slrtx_fixture",object:"sign.translation",status:"completed",segments:[{start:0,end:1,text:"test"}]}),{status:202});
+  };
+  try{
+    assert.equal((await call({type:"recognize",confirmed:true,data:"A".repeat(12000000)},page)).ok,true);
+    assert.equal((await call({type:"recognize",confirmed:true,data:"A".repeat(26666672)},page)).ok,false);
+    assert.equal(requestCount,1);
+  }finally{globalThis.fetch=originalFetch;}
+
   assert.deepEqual(await call({type:"set-key",key:"",remember:false},options),{ok:true});
   assert.deepEqual(await call({type:"has-key"},options),{ok:true,available:true,remember:false});
   assert.equal(storage.local.data.apiKey,undefined);

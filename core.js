@@ -1,5 +1,13 @@
 (function(root){
 "use strict";
+const capturePresets=[5,10,15,30,60],maxDuration=120,maxClipBytes=20000000;
+function durationSeconds(preset,custom){
+  const n=Number(preset==="custom"?custom:preset);
+  if(preset==="custom"){
+    if(!Number.isInteger(n)||n<2||n>maxDuration)throw Error("Enter a whole-number duration from 2 to "+maxDuration+" seconds.");
+  }else if(!capturePresets.includes(n))throw Error("Choose a supported capture duration.");
+  return n;
+}
 function normalize(item,offset,duration) {
   if(!item||typeof item.start!=="number"||typeof item.end!=="number"||
      typeof item.text!=="string"||!item.text.trim()||![offset,duration,item.start,item.end].every(Number.isFinite)) return null;
@@ -24,5 +32,5 @@ function editedText(text,demo){
   if(demo){t=t.replace(/^\[Demo\]\s*/,"").trim();return t?"[Demo] "+t.slice(0,593):"";}
   return t.slice(0,600);
 }
-root.SignSideCore={cues,fixture,srt,timestamp,overlaps,editedText};
+root.SignSideCore={cues,fixture,srt,timestamp,overlaps,editedText,capturePresets,maxDuration,maxClipBytes,durationSeconds};
 })(globalThis);

@@ -3,11 +3,11 @@ const pending=new Set(["queued","in_progress"]);
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 export function isPublishableKey(key){return typeof key==="string"&&/^s8k_pk_[A-Za-z0-9_-]{1,500}$/.test(key);}
 
-export async function recognize({key,payload,request=fetch,wait=sleep,pollLimit=34,signal}){
+export async function recognize({key,payload,request=fetch,wait=sleep,pollLimit=64,signal}){
   async function json(url, options, phase){
     let res;
     try{
-      const timeout=AbortSignal.timeout(8000);
+      const timeout=AbortSignal.timeout(options.method==="POST"?25000:8000);
       res=await request(url,{
         ...options,redirect:"error",credentials:"omit",cache:"no-store",
         headers:{Authorization:"Bearer "+key,...options.headers},
