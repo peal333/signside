@@ -6,10 +6,11 @@ const source=readFileSync(new URL("../content.js",import.meta.url),"utf8");
 const core=readFileSync(new URL("../core.js",import.meta.url),"utf8");
 function fixture(){
   const nodes=new Map(),frames=new Map(),calls=[],tracks=[],observers=[];
-  let i=0,now=0,finish,fail;
+  let i=0,now=0,finish,fail,opacity="1";
+  const appended=[];
   const downloads=[],objects=new Map();let urlCounter=0;
   const mockURL={createObjectURL(blob){const key="blob:mock-"+(++urlCounter);objects.set(key,blob);return key;},revokeObjectURL(key){objects.delete(key)}};
-  const element=id=>({value:id==="mode"?"live":"6",style:{},hidden:true,dataset:{},children:[],removeAttribute(n){delete this[n];},load(){},append(...children){this.children.push(...children)},replaceChildren(...children){this.children=children},click(){if(this.download)downloads.push({name:this.download,blob:objects.get(this.href)})}});
+  const element=id=>({value:id==="mode"?"live":id==="caption-display"?"auto":"6",style:{},hidden:true,dataset:{},children:[],remove(){this.removed=true;},removeAttribute(n){delete this[n];},load(){},append(...children){this.children.push(...children)},replaceChildren(...children){this.children=children},click(){if(this.download)downloads.push({name:this.download,blob:objects.get(this.href)})}});
   const player=Object.assign(new EventTarget(),{clientWidth:720,clientHeight:400,readyState:4,videoWidth:720,videoHeight:400,playbackRate:1,paused:true,isConnected:true,currentSrc:"https://site.test/a.mp4",currentTime:12,duration:55,ended:false,muted:false,
     getBoundingClientRect(){return {width:720,height:400,left:0,top:0,right:720,bottom:400};},
     play(){this.paused=false;return Promise.resolve();},pause(){this.paused=true;this.dispatchEvent(new Event("pause"));},contains(){return false;},
@@ -18,9 +19,9 @@ function fixture(){
   const node=id=>{if(!nodes.has(id))nodes.set(id,element(id));return nodes.get(id);};
   const ctx={drawImage(){},getImageData(){}};
   let stopped=0;
-  const document=Object.assign(new EventTarget(),{hidden:false,documentElement:{append(){}},querySelectorAll(){return [player];},createElement(tag){
+  const document=Object.assign(new EventTarget(),{hidden:false,documentElement:{append(el){appended.push(el)}},querySelectorAll(){return [player];},createElement(tag){
     if(tag==="canvas")return {getContext:()=>ctx,captureStream:()=>({getTracks:()=>[{stop:()=>stopped++}]})};
-    return Object.assign(element(tag),{attachShadow:()=>({getElementById:node})});
+    return Object.assign(element(tag),{attachShadow(){return this.shadow={getElementById:node,children:[],append(el){this.children.push(el)}}}});
   }});
   const window=new EventTarget(),location={href:"https://site.test/a"};
   class MediaRecorder{static isTypeSupported(){return true;} constructor(){this.state="inactive";this.mimeType="video/mp4";}start(){this.state="recording";}stop(){this.state="inactive";queueMicrotask(()=>{this.ondataavailable({data:new Blob([new Uint8Array(256)])});this.onstop();});}}
@@ -28,7 +29,7 @@ function fixture(){
   class Observer{constructor(cb){this.cb=cb;observers.push(this);}observe(){}disconnect(){this.disconnected=true;}}
   const s=vm.createContext({chrome:{runtime:{async sendMessage(m){
     calls.push(m);if(m.type==="has-key")return {ok:true,available:true};if(m.type==="recognize")return new Promise((resolve,reject)=>{finish=resolve;fail=reject;});
-  }}},document,window,location,innerWidth:1200,innerHeight:900,AbortController,Blob,URL:mockURL,MediaRecorder,FileReader,MutationObserver:Observer,VTTCue:class{constructor(startTime,endTime,text){Object.assign(this,{startTime,endTime,text});}},performance:{now:()=>now},setTimeout,clearTimeout,requestAnimationFrame(fn){frames.set(++i,fn);return i;},cancelAnimationFrame(id){frames.delete(id);}});
+  }}},document,window,location,innerWidth:1200,innerHeight:900,AbortController,Blob,URL:mockURL,MediaRecorder,FileReader,MutationObserver:Observer,ResizeObserver:Observer,getComputedStyle:()=>({opacity}),VTTCue:class{constructor(startTime,endTime,text){Object.assign(this,{startTime,endTime,text});}},performance:{now:()=>now},setTimeout,clearTimeout,requestAnimationFrame(fn){frames.set(++i,fn);return i;},cancelAnimationFrame(id){frames.delete(id);}});
   vm.runInContext(core,s);vm.runInContext(source,s);
   const tick=()=>new Promise(resolve=>setImmediate(resolve));
   async function capture(finishNormally=true){
@@ -36,7 +37,7 @@ function fixture(){
     await tick();
     if(finishNormally){player.currentTime=start+6;now+=6000;for(const fn of frames.values())fn();await work;}return {work};
   }
-  return {node,player,tracks,calls,window,location,downloads,finish:(...a)=>finish(...a),fail:(...a)=>fail(...a),capture,tick,setElapsed:ms=>{now=ms;},stopped:()=>stopped,mutate:records=>observers.filter(x=>!x.disconnected).forEach(x=>x.cb(records))};
+  return {node,player,tracks,calls,window,location,downloads,appended,setOpacity:v=>{opacity=v;},finish:(...a)=>finish(...a),fail:(...a)=>fail(...a),capture,tick,setElapsed:ms=>{now=ms;},stopped:()=>stopped,mutate:records=>observers.filter(x=>!x.disconnected).forEach(x=>x.cb(records))};
 }
 test("navigation during capture stops tracks and leaves no Send preview",async()=>{
   const f=fixture(),{work}=await f.capture(false);
@@ -221,4 +222,39 @@ test("a new capture whose actual span overlaps an existing segment is refused be
   f.player.ended=true;f.player.pause();f.player.dispatchEvent(new Event("ended"));await work;
   assert.match(f.node("status").textContent,/Capture overlapped/);
   assert.equal(f.tracks[0].cues.length,3);assert.equal(f.calls.length,0);
+});
+
+test("invisible backing video uses a separate timed overlay, preserving native cues and edits",async()=>{
+  const f=fixture();f.setOpacity("0");f.node("mode").value="demo";
+  await f.capture();
+  assert.equal(f.tracks[0].mode,"hidden");
+  f.player.currentTime=12.5;f.player.dispatchEvent(new Event("timeupdate"));
+  const overlay=f.appended[1],text=overlay.shadow.children[0];
+  assert.equal(overlay.style.display,"block");assert.equal(text.textContent,"[Demo] First caption");
+  const originalTop=overlay.style.top;
+  f.node("caption-position").value="top";f.node("caption-position").onchange();
+  assert.notEqual(overlay.style.top,originalTop);
+  const input=f.node("editors").children[0].children[1];
+  input.value="<corrected>";input.onchange();
+  assert.equal(text.textContent,"[Demo] <corrected>");
+  assert.equal(f.tracks[0].cues[0].text,"[Demo] &lt;corrected&gt;");
+  f.player.currentTime=14;f.player.dispatchEvent(new Event("seeked"));
+  assert.equal(text.textContent,"[Demo] Second caption");
+  f.node("close").onclick();assert.equal(overlay.style.display,"block");
+  f.player.currentTime=18;f.player.dispatchEvent(new Event("timeupdate"));assert.equal(overlay.style.display,"none");
+  f.player.currentTime=15;f.player.dispatchEvent(new Event("timeupdate"));
+  f.player.currentSrc="https://site.test/b.mp4";f.player.dispatchEvent(new Event("emptied"));
+  assert.equal(overlay.removed,true);assert.equal(f.tracks[0].mode,"disabled");
+  assert.equal(f.calls.length,0);
+});
+test("native default and explicit renderer selection do not duplicate captions",async()=>{
+  const f=fixture();f.node("mode").value="demo";await f.capture();
+  f.player.currentTime=13;f.player.dispatchEvent(new Event("timeupdate"));
+  assert.equal(f.tracks[0].mode,"showing");assert.equal(f.appended.length,1);
+  f.node("caption-display").value="overlay";f.node("caption-display").onchange();
+  const overlay=f.appended[1];
+  assert.equal(f.tracks[0].mode,"hidden");assert.equal(overlay.style.display,"block");
+  f.node("caption-display").value="native";f.node("caption-display").onchange();
+  assert.equal(f.tracks[0].mode,"showing");assert.equal(overlay.style.display,"none");
+  f.node("clear").onclick();assert.equal(overlay.removed,true);
 });

@@ -19,12 +19,13 @@ h2 {font-size:22px;margin:0;letter-spacing:-.04em} header {display:flex;align-it
 <div class="row"><label>Segment length<select id="duration"><option value="6">6 seconds</option><option value="10" selected>10 seconds</option><option value="15">15 seconds</option></select></label><label>Mode<select id="mode"><option value="demo">Offline demo</option><option value="live">Sign-Speak IRIS 5</option></select></label></div>
 <div class="row"><button class="primary" id="capture">Capture segment</button><button id="settings">API key</button></div>
 <div id="review" hidden><video id="preview" controls muted playsinline aria-label="Temporary captured clip preview"></video><p class="dim" id="send-notice">Only send clips you have permission to process and share. Clicking Send uploads this preview to Sign-Speak and may use credits. The provider has separate retention terms.</p><div class="row"><button class="primary" id="send" aria-describedby="send-notice" disabled>Send clip to Sign-Speak</button><button id="discard">Discard</button></div></div>
-<p id="status" role="status"></p><div class="row" id="results" hidden><button class="primary" id="replay">Replay on player</button><button id="export">Export SRT</button><button id="clear">Clear captions</button><label>Caption position<select id="caption-position"><option value="bottom" selected>Bottom</option><option value="top">Top</option></select></label></div>
+<p id="status" role="status"></p><div class="row" id="results" hidden><button class="primary" id="replay">Replay on player</button><button id="export">Export SRT</button><button id="clear">Clear captions</button><label>Caption position<select id="caption-position"><option value="bottom" selected>Bottom</option><option value="top">Top</option></select></label><label>Caption display<select id="caption-display"><option value="auto" selected>Auto</option><option value="native">Native</option><option value="overlay">Overlay</option></select></label></div>
 <div id="cue-list" hidden><p class="dim" id="summary"></p><small class="dim">Edit a caption and leave the text box to save. Export before clearing or leaving this video.</small><div id="editors"></div></div><small class="dim" id="hint">Offline demo captions are sample text, not a translation.</small>
 </div>`;
 const q=id=>root.getElementById(id);document.documentElement.append(host);
 let prepared=null,url=null,captureAbort=null,busy=false,active=null,track=null,installed=[],detach=null,replayEnd=null;
 let stopWatching=null,session=null,ranges=[],isDemo=false,editControls=[],sending=false;
+let captionHost=null,captionText=null;
 const say=s=>q("status").textContent=s;
 async function request(m){
   const uncertain=()=>Error("The extension lost the translation response. Sign-Speak may still process the clip and use quota. No automatic retry was made. Check usage before sending again.");
@@ -38,6 +39,7 @@ async function request(m){
 function dispose(){prepared=null;q("review").hidden=true;q("send").disabled=true;q("preview").removeAttribute("src");q("preview").load();if(url){URL.revokeObjectURL(url);url=null}}
 function clear(){
   if(detach)detach();detach=null;replayEnd=null;
+  captionHost?.remove();captionHost=null;captionText=null;
   if(track){for(const cue of Array.from(track.cues??[]))track.removeCue(cue);track.mode="disabled"}
   installed=[];ranges=[];editControls=[];active=null;track=null;
   q("results").hidden=true;q("cue-list").hidden=true;q("editors").replaceChildren();
@@ -90,7 +92,7 @@ function lock(on){
   busy=on;q("capture").disabled=on;q("mode").disabled=on;q("duration").disabled=on;
   q("send").disabled=on||!prepared;q("discard").disabled=on;
   q("replay").disabled=on||!installed.length;q("export").disabled=on||!installed.length;
-  q("clear").disabled=on;q("caption-position").disabled=on;
+  q("clear").disabled=on;q("caption-position").disabled=on;q("caption-display").disabled=on;
   for(const el of editControls)el.disabled=on;
 }
 function pickVideo(){
@@ -173,6 +175,39 @@ function positionCue(cue){
   cue.size=72;
 }
 
+// Some players (e.g. TikTok) set the backing video to opacity:0 and draw
+// it through a separate layer. Native text tracks inherit that opacity.
+// Keep the original timing/capture path; only change how our captions render.
+function syncCaptionDisplay(){
+  if(!track||!active||!session||!stillOriginal(session))return;
+  const choice=q("caption-display").value;
+  const overlay=choice==="overlay"||(choice!=="native"&&Number(getComputedStyle(active).opacity)===0);
+  const fullscreen=document.fullscreenElement;
+  // The browser's fullscreen top layer cannot contain a sibling overlay.
+  const useOverlay=overlay&&!fullscreen;
+  const mode=useOverlay?"hidden":"showing";
+  if(track.mode!==mode)track.mode=mode;
+  if(!useOverlay){if(captionHost)captionHost.style.display="none";return;}
+  const b=active.getBoundingClientRect();
+  const left=Math.max(0,b.left),right=Math.min(innerWidth,b.right),top=Math.max(0,b.top),bottom=Math.min(innerHeight,b.bottom);
+  const text=installed.filter(c=>active.currentTime>=c.start&&active.currentTime<c.end).map(c=>c.text).join("\n");
+  if(!text||right-left<40||bottom-top<40){if(captionHost)captionHost.style.display="none";return;}
+  if(!captionHost){
+    captionHost=document.createElement("div");
+    captionHost.style.cssText="all:initial;position:fixed;z-index:2147483646;pointer-events:none;text-align:center;";
+    const shadow=captionHost.attachShadow({mode:"closed"});
+    captionText=document.createElement("span");
+    captionText.style.cssText="display:inline-block;box-sizing:border-box;max-width:100%;padding:4px 8px;border-radius:5px;background:rgba(0,0,0,.82);color:white;font:600 18px/1.35 system-ui,sans-serif;white-space:pre-wrap;overflow-wrap:anywhere;text-align:center;";
+    shadow.append(captionText);document.documentElement.append(captionHost);
+  }
+  const atTop=q("caption-position").value==="top",height=bottom-top,width=right-left;
+  captionHost.style.display="block";
+  captionHost.style.left=(left+width/2)+"px";
+  captionHost.style.width=(width*.72)+"px";
+  captionHost.style.top=(atTop?top+height*.08:bottom-height*.16)+"px";
+  captionHost.style.transform=atTop?"translateX(-50%)":"translate(-50%,-100%)";
+  captionText.textContent=text;
+}
 const escapeCue=text=>text.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
 function renderEditors(){
   const container=q("editors");container.replaceChildren();editControls=[];
@@ -184,7 +219,7 @@ function renderEditors(){
     input.onchange=()=>{
       const next=core.editedText(input.value,isDemo);
       if(!next){input.value=item.text;say("Caption text cannot be empty. Previous wording kept.");return;}
-      item.text=next;item.native.text=escapeCue(next);input.value=next;
+      item.text=next;item.native.text=escapeCue(next);input.value=next;syncCaptionDisplay();
       say("Caption text saved. Original timing unchanged.");
     };
     const play=document.createElement("button");play.type="button";play.textContent="Replay cue";
@@ -210,7 +245,20 @@ function add(clip,list,demo){
       }
     };
     original.addEventListener("timeupdate",stopOnEnd);
-    detach=()=>{original.removeEventListener("timeupdate",stopOnEnd);q("results").dataset.replaying="no";};
+    const displayEvents=["timeupdate","seeking","seeked","pause","play"];
+    for(const event of displayEvents)original.addEventListener(event,syncCaptionDisplay);
+    window.addEventListener("scroll",syncCaptionDisplay,true);
+    window.addEventListener("resize",syncCaptionDisplay);
+    document.addEventListener("fullscreenchange",syncCaptionDisplay);
+    const resize=new ResizeObserver(syncCaptionDisplay);resize.observe(original);
+    detach=()=>{
+      original.removeEventListener("timeupdate",stopOnEnd);
+      for(const event of displayEvents)original.removeEventListener(event,syncCaptionDisplay);
+      window.removeEventListener("scroll",syncCaptionDisplay,true);
+      window.removeEventListener("resize",syncCaptionDisplay);
+      document.removeEventListener("fullscreenchange",syncCaptionDisplay);
+      resize.disconnect();q("results").dataset.replaying="no";
+    };
   }
   const newItems=list.map(item=>{
     const native=new VTTCue(item.start,item.end,escapeCue(item.text));
@@ -218,12 +266,11 @@ function add(clip,list,demo){
   });
   track.mode="hidden";
   for(const item of newItems)track.addCue(item.native);
-  track.mode="showing";
   installed.push(...newItems);installed.sort((a,b)=>a.start-b.start||a.end-b.end);
   ranges.push({start:clip.offset,end});ranges.sort((a,b)=>a.start-b.start);
   q("results").hidden=false;
   q("export").textContent=demo?"Export demo SRT":"Export SRT";
-  renderEditors();
+  renderEditors();syncCaptionDisplay();
   say(demo?"Offline demo: labeled samples added. Capture another non-overlapping segment or replay.":newItems.length+" draft phrases added. Review text and timing, then capture another segment or export.");
 }
 async function replayRange(start,end){
@@ -282,7 +329,8 @@ q("send").onclick=async event=>{
     add(meta,core.cues(result,meta.offset,meta.duration),false);
   }catch(e){if(stillOriginal(state))say(e.message||"Sign-Speak request failed.");}finally{sending=false;lock(false)}
 };
-q("caption-position").onchange=()=>{if(track)for(const cue of Array.from(track.cues??[]))positionCue(cue);};
+q("caption-position").onchange=()=>{if(track)for(const cue of Array.from(track.cues??[]))positionCue(cue);syncCaptionDisplay();};
+q("caption-display").onchange=syncCaptionDisplay;
 q("replay").onclick=()=>{if(installed.length)replayRange(installed[0].start,ranges[ranges.length-1].end)};
 q("export").onclick=()=>{if(!installed.length||q("export").disabled||!session||!stillOriginal(session))return;const address=URL.createObjectURL(new Blob([core.srt(installed)],{type:"text/plain;charset=utf-8"}));const a=document.createElement("a");a.href=address;a.download=isDemo?"signside-demo.srt":"signside-draft.srt";a.click();setTimeout(()=>URL.revokeObjectURL(address),3000)};
 q("discard").onclick=()=>{if(busy)return;dispose();if(!installed.length)stopSession();say("Temporary clip discarded. Nothing was sent; earlier captions are kept.")};
