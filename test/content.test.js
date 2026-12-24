@@ -7,34 +7,36 @@ const core=readFileSync(new URL("../core.js",import.meta.url),"utf8");
 function fixture(){
   const nodes=new Map(),frames=new Map(),calls=[],tracks=[],observers=[];
   let i=0,now=0,finish,fail;
-  const flight=new Promise((resolve,reject)=>{finish=resolve;fail=reject;});
+  const downloads=[],objects=new Map();let urlCounter=0;
+  const mockURL={createObjectURL(blob){const key="blob:mock-"+(++urlCounter);objects.set(key,blob);return key;},revokeObjectURL(key){objects.delete(key)}};
+  const element=id=>({value:id==="mode"?"live":"6",style:{},hidden:true,dataset:{},children:[],removeAttribute(n){delete this[n];},load(){},append(...children){this.children.push(...children)},replaceChildren(...children){this.children=children},click(){if(this.download)downloads.push({name:this.download,blob:objects.get(this.href)})}});
   const player=Object.assign(new EventTarget(),{clientWidth:720,clientHeight:400,readyState:4,videoWidth:720,videoHeight:400,playbackRate:1,paused:true,isConnected:true,currentSrc:"https://site.test/a.mp4",currentTime:12,duration:55,ended:false,muted:false,
     getBoundingClientRect(){return {width:720,height:400,left:0,top:0,right:720,bottom:400};},
     play(){this.paused=false;return Promise.resolve();},pause(){this.paused=true;this.dispatchEvent(new Event("pause"));},contains(){return false;},
     addTextTrack(){const t={cues:[],addCue(c){this.cues.push(c)},removeCue(c){this.cues=this.cues.filter(x=>x!==c)}};tracks.push(t);return t;}
   });
-  const node=id=>{if(!nodes.has(id))nodes.set(id,{value:id==="mode"?"live":"6",style:{},hidden:true,dataset:{},removeAttribute(n){delete this[n];},load(){}});return nodes.get(id);};
+  const node=id=>{if(!nodes.has(id))nodes.set(id,element(id));return nodes.get(id);};
   const ctx={drawImage(){},getImageData(){}};
   let stopped=0;
   const document=Object.assign(new EventTarget(),{hidden:false,documentElement:{append(){}},querySelectorAll(){return [player];},createElement(tag){
     if(tag==="canvas")return {getContext:()=>ctx,captureStream:()=>({getTracks:()=>[{stop:()=>stopped++}]})};
-    return Object.assign(node(tag),{attachShadow:()=>({getElementById:node})});
+    return Object.assign(element(tag),{attachShadow:()=>({getElementById:node})});
   }});
   const window=new EventTarget(),location={href:"https://site.test/a"};
   class MediaRecorder{static isTypeSupported(){return true;} constructor(){this.state="inactive";this.mimeType="video/mp4";}start(){this.state="recording";}stop(){this.state="inactive";queueMicrotask(()=>{this.ondataavailable({data:new Blob([new Uint8Array(256)])});this.onstop();});}}
   class FileReader{readAsDataURL(){queueMicrotask(()=>{this.result="data:video/mp4;base64,AAAB";this.onload();});}}
   class Observer{constructor(cb){this.cb=cb;observers.push(this);}observe(){}disconnect(){this.disconnected=true;}}
   const s=vm.createContext({chrome:{runtime:{async sendMessage(m){
-    calls.push(m);if(m.type==="has-key")return {ok:true,available:true};if(m.type==="recognize")return flight;
-  }}},document,window,location,innerWidth:1200,innerHeight:900,AbortController,Blob,URL,MediaRecorder,FileReader,MutationObserver:Observer,VTTCue:class{constructor(startTime,endTime,text){Object.assign(this,{startTime,endTime,text});}},performance:{now:()=>now},setTimeout,clearTimeout,requestAnimationFrame(fn){frames.set(++i,fn);return i;},cancelAnimationFrame(id){frames.delete(id);}});
+    calls.push(m);if(m.type==="has-key")return {ok:true,available:true};if(m.type==="recognize")return new Promise((resolve,reject)=>{finish=resolve;fail=reject;});
+  }}},document,window,location,innerWidth:1200,innerHeight:900,AbortController,Blob,URL:mockURL,MediaRecorder,FileReader,MutationObserver:Observer,VTTCue:class{constructor(startTime,endTime,text){Object.assign(this,{startTime,endTime,text});}},performance:{now:()=>now},setTimeout,clearTimeout,requestAnimationFrame(fn){frames.set(++i,fn);return i;},cancelAnimationFrame(id){frames.delete(id);}});
   vm.runInContext(core,s);vm.runInContext(source,s);
   const tick=()=>new Promise(resolve=>setImmediate(resolve));
   async function capture(finishNormally=true){
-    const work=node("capture").onclick();
+    const start=player.currentTime,work=node("capture").onclick();
     await tick();
-    if(finishNormally){player.currentTime=18;now=6000;for(const fn of frames.values())fn();await work;}return {work};
+    if(finishNormally){player.currentTime=start+6;now+=6000;for(const fn of frames.values())fn();await work;}return {work};
   }
-  return {node,player,tracks,calls,window,location,finish,fail,capture,tick,setElapsed:ms=>{now=ms;},stopped:()=>stopped,mutate:records=>observers.filter(x=>!x.disconnected).forEach(x=>x.cb(records))};
+  return {node,player,tracks,calls,window,location,downloads,finish:(...a)=>finish(...a),fail:(...a)=>fail(...a),capture,tick,setElapsed:ms=>{now=ms;},stopped:()=>stopped,mutate:records=>observers.filter(x=>!x.disconnected).forEach(x=>x.cb(records))};
 }
 test("navigation during capture stops tracks and leaves no Send preview",async()=>{
   const f=fixture(),{work}=await f.capture(false);
@@ -122,7 +124,8 @@ test("normal end-of-media pause before ended preserves the short offline capture
   // Chrome may dispatch pause before ended on natural completion.
   f.player.pause();f.player.dispatchEvent(new Event("ended"));await work;
   assert.equal(f.node("results").hidden,false);
-  assert.equal(f.node("export").disabled,true);
+  assert.equal(f.node("export").disabled,false);
+  assert.equal(f.node("export").textContent,"Export demo SRT");
   assert.match(f.node("status").textContent,/Offline demo/);
   assert.equal(f.tracks[0].cues.length,3);
   assert.equal(f.tracks[0].cues[0].startTime,12);
@@ -135,4 +138,87 @@ test("a mid-video pause is not accepted as normal completion",async()=>{
   assert.match(f.node("status").textContent,/Playback paused unexpectedly/);
   assert.equal(f.node("results").hidden,true);
   assert.equal(f.tracks.length,0);
+});
+
+test("successive offline captures accumulate, edit, replay and export six sorted labeled cues",async()=>{
+  const f=fixture();f.node("mode").value="demo";
+  await f.capture();await f.capture();
+  assert.equal(f.tracks.length,1);
+  assert.equal(f.tracks[0].cues.length,6);
+  assert.deepEqual(f.tracks[0].cues.map(c=>[c.startTime,c.endTime]),[[12,14],[14,16],[16,18],[18,20],[20,22],[22,24]]);
+  assert.match(f.node("summary").textContent,/2 captured segments · 6 draft captions/);
+  const row=f.node("editors").children[0],input=row.children[1];
+  input.value="Corrected sample";input.onchange();
+  assert.equal(f.tracks[0].cues[0].text,"[Demo] Corrected sample");
+  input.value="";input.onchange();assert.equal(input.value,"[Demo] Corrected sample");
+  await row.children[2].onclick();assert.equal(f.player.currentTime,12);
+  f.player.currentTime=14;f.player.dispatchEvent(new Event("timeupdate"));assert.equal(f.player.paused,true);
+  await f.node("replay").onclick();assert.equal(f.player.currentTime,12);
+  f.player.currentTime=23;f.player.dispatchEvent(new Event("timeupdate"));assert.equal(f.player.paused,false);
+  f.player.currentTime=24;f.player.dispatchEvent(new Event("timeupdate"));assert.equal(f.player.paused,true);
+  f.node("export").onclick();assert.equal(f.downloads[0].name,"signside-demo.srt");
+  const srt=await f.downloads[0].blob.text();
+  assert.match(srt,/1\n00:00:12,000 --> 00:00:14,000\n\[Demo\] Corrected sample/);
+  assert.match(srt,/6\n00:00:22,000 --> 00:00:24,000\n\[Demo\] Third caption/);
+  assert.equal(f.calls.length,0);
+});
+test("out-of-order captures export chronologically and overlapping captures are refused without erasing drafts",async()=>{
+  const f=fixture();f.node("mode").value="demo";f.player.currentTime=24;await f.capture();
+  f.player.currentTime=12;await f.capture();
+  f.player.currentTime=13;await f.node("capture").onclick();
+  assert.match(f.node("status").textContent,/overlaps an earlier capture/);
+  assert.equal(f.tracks[0].cues.length,6);
+  f.node("export").onclick();const srt=await f.downloads[0].blob.text();
+  assert.match(srt,/^1\n00:00:12,000/);assert.match(srt,/6\n00:00:28,000 --> 00:00:30,000/);
+  assert.equal(f.calls.length,0);
+});
+test("discarding or failing a later live capture preserves earlier captions and never auto-uploads",async()=>{
+  const f=fixture();await f.capture();
+  let work=f.node("send").onclick({isTrusted:true});await f.tick();
+  f.finish({ok:true,segments:[{start:0,end:6,text:"first"}]});await work;
+  assert.equal(f.tracks[0].cues.length,1);
+  await f.capture();f.node("discard").onclick();
+  assert.equal(f.tracks[0].cues.length,1);
+  await f.capture();work=f.node("send").onclick({isTrusted:true});await f.tick();
+  f.fail(Error("response lost"));await work;
+  assert.equal(f.tracks[0].cues.length,1);
+  assert.match(f.node("status").textContent,/may still process/);
+  f.node("export").onclick();assert.equal(f.downloads[0].name,"signside-draft.srt");
+  assert.match(await f.downloads[0].blob.text(),/first/);
+  assert.equal(f.calls.filter(m=>m.type==="recognize").length,2);
+});
+test("multiple successful live captures accumulate without mixing sample and real captions",async()=>{
+  const f=fixture();
+  for(const text of ["first","second"]){
+    await f.capture();const work=f.node("send").onclick({isTrusted:true});await f.tick();
+    f.finish({ok:true,segments:[{start:0,end:6,text}]});await work;
+  }
+  assert.deepEqual(f.tracks[0].cues.map(c=>[c.startTime,c.endTime,c.text]),[[12,18,"first"],[18,24,"second"]]);
+  f.node("mode").value="demo";f.node("mode").onchange();assert.equal(f.node("mode").value,"live");
+  assert.match(f.node("status").textContent,/Export or clear/);
+  f.node("export").onclick();assert.match(await f.downloads[0].blob.text(),/2\n00:00:18,000 --> 00:00:24,000\nsecond/);
+  assert.equal(f.calls.filter(m=>m.type==="recognize").length,2);
+});
+test("closing the panel preserves the draft but source navigation clears all cues",async()=>{
+  const f=fixture();f.node("mode").value="demo";await f.capture();
+  f.node("close").onclick();assert.equal(f.tracks[0].cues.length,3);
+  f.player.currentSrc="https://site.test/b.mp4";f.player.dispatchEvent(new Event("emptied"));
+  assert.equal(f.tracks[0].cues.length,0);assert.equal(f.node("results").hidden,true);
+});
+
+test("closing while recognition is in flight keeps the paid result for later review",async()=>{
+  const f=fixture();await f.capture();const pending=f.node("send").onclick({isTrusted:true});await f.tick();
+  f.node("close").onclick();
+  f.finish({ok:true,segments:[{start:0,end:6,text:"Keep this draft"}]});await pending;
+  assert.equal(f.tracks[0].cues.length,1);assert.equal(f.tracks[0].cues[0].text,"Keep this draft");
+  assert.equal(f.calls.filter(m=>m.type==="recognize").length,1);
+});
+test("a new capture whose actual span overlaps an existing segment is refused before Send",async()=>{
+  const f=fixture();f.node("mode").value="demo";f.player.currentTime=24;await f.capture();
+  f.player.currentTime=18;const {work}=await f.capture(false);
+  f.player.currentTime=24.04;f.setElapsed(12040);
+  // Complete capture via a natural EOF event; the extra frame crosses the prior segment.
+  f.player.ended=true;f.player.pause();f.player.dispatchEvent(new Event("ended"));await work;
+  assert.match(f.node("status").textContent,/Capture overlapped/);
+  assert.equal(f.tracks[0].cues.length,3);assert.equal(f.calls.length,0);
 });

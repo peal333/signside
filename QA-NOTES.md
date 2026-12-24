@@ -10,3 +10,8 @@ Native caption placement defaults to bottom with top selectable without new capt
 
 ## 0.2.4
 Real Chrome 0.2.3 test on the silent MDN CC0 flower video (about 5s) revealed normal video completion could dispatch pause before ended, discarding the segment. Accept normal end-of-media pause as completion; mid-video pauses still discard capture. Regression reproduced before fix; both end and interruption tests pass after. Real Chrome retest of 0.2.4 pending. No API calls.
+
+### 0.2.4 real Chrome follow-up
+On macOS Chrome in the test VM, reloaded the extension at 0.2.4 and captured MDN's silent 5.055-second flower MP4 with 10 seconds selected. Offline sample captions appeared. Replay returned to the start and showed first/third cues; both top and bottom placement were visibly verified. No API calls.
+## 0.3.0
+Same-source, non-overlapping captures accumulate on the original timeline. Edits update the native cue but preserve timestamps. Replay one cue or the entire draft. The combined export is chronological. A labeled offline demo export uses signside-demo.srt and always retains the [Demo] prefix. Failed/unsent/discarded later captures retain existing captions, and mode changes cannot mix demo and live drafts. Closing controls preserves the draft; changing the source or clearing removes it. No automatic upload or retry. Real Chrome multi-segment verification pending.

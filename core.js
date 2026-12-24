@@ -16,5 +16,13 @@ function fixture(offset,duration){
 }
 function timestamp(sec){const n=Math.round(sec*1000);return [Math.floor(n/3600000),Math.floor(n/60000)%60,Math.floor(n/1000)%60].map(s=>String(s).padStart(2,"0")).join(":")+","+String(n%1000).padStart(3,"0");}
 function srt(c){return c.map((x,i)=>(i+1)+"\n"+timestamp(x.start)+" --> "+timestamp(x.end)+"\n"+x.text.replace(/[\r\n]+/g," ")+"\n").join("\n");}
-root.SignSideCore={cues,fixture,srt};
+function overlaps(ranges,start,end){
+  return ranges.some(r=>start<r.end&&end>r.start);
+}
+function editedText(text,demo){
+  let t=String(text).replace(/[\r\n]+/g," ").trim();
+  if(demo){t=t.replace(/^\[Demo\]\s*/,"").trim();return t?"[Demo] "+t.slice(0,593):"";}
+  return t.slice(0,600);
+}
+root.SignSideCore={cues,fixture,srt,timestamp,overlaps,editedText};
 })(globalThis);
