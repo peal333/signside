@@ -1,0 +1,76 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {createKeyStore} from "../key-store.js";
+const dummy="s8k_pk_fixture";
+const mock=(initial={})=>{
+  function area(name,data){
+    return {data,restricted:false,async setAccessLevel(opts){assert.equal(opts.accessLevel,"TRUSTED_CONTEXTS");this.restricted=true;},
+      async get(keys){assert(this.restricted);return Object.fromEntries([].concat(keys).filter(k=>k in data).map(k=>[k,data[k]]));},
+      async set(values){assert(this.restricted);Object.assign(data,values);},
+      async remove(key){delete data[key];}};
+  }
+  return {local:area("local",initial),session:area("session",{})};
+};
+test("default remembered key survives new worker/browser and forget preserves preference",async()=>{
+  const storage=mock();let keys=createKeyStore(storage);
+  assert.deepEqual(await keys.get(),{key:null,remember:true});
+  await keys.set(dummy,true);
+  assert.equal(storage.local.data.apiKey,dummy);
+  assert.equal(storage.session.data.apiKey,undefined);
+  storage.session.data={}; // no session key was written
+  keys=createKeyStore(storage);
+  assert.deepEqual(await keys.get(),{key:dummy,remember:true});
+  await keys.clear();
+  assert.deepEqual(await keys.get(),{key:null,remember:true});
+});
+test("unchecked preference survives restart, clears persisted copy; blank saves move the existing key",async()=>{
+  const storage=mock();let keys=createKeyStore(storage);
+  await keys.set(dummy,true);
+  await keys.set("",false);
+  assert.equal(storage.local.data.apiKey,undefined);assert.equal(storage.local.data.rememberKey,false);
+  assert.equal(storage.session.data.apiKey,dummy);
+  assert.deepEqual(await keys.get(),{key:dummy,remember:false});
+  const restarted=mock({...storage.local.data});keys=createKeyStore(restarted);
+  assert.deepEqual(await keys.get(),{key:null,remember:false});
+  await keys.set(dummy,false);await keys.set("",true);
+  assert.deepEqual(await keys.get(),{key:dummy,remember:true});
+  assert.equal(restarted.session.data.apiKey,undefined);
+});
+test("forget clears both stores even if stale copies exist, and preserves unchecked preference",async()=>{
+  const storage=mock({rememberKey:false,apiKey:dummy});storage.session.data.apiKey=dummy;
+  const keys=createKeyStore(storage);await keys.clear();
+  assert.deepEqual(await keys.get(),{key:null,remember:false});
+  assert.equal(storage.local.data.apiKey,undefined);assert.equal(storage.session.data.apiKey,undefined);
+});
+test("reject invalid keys and fail closed if access cannot be restricted",async()=>{
+  const storage=mock();const keys=createKeyStore(storage);
+  await assert.rejects(keys.set("s8k_sk_fixture",true),/publishable key/);
+  assert.equal(storage.local.data.apiKey,undefined);
+  const bad=mock({apiKey:dummy});bad.local.setAccessLevel=async()=>{throw Error("denied")};
+  await assert.rejects(createKeyStore(bad).get(),/restrict API key storage/);
+});
+
+test("worker accepts key changes only from options and returns no key to content",async()=>{
+  const storage=mock();
+  let listener;
+  globalThis.chrome={
+    storage,
+    action:{onClicked:{addListener(){}}},
+    runtime:{id:"fake-extension",getURL:path=>"chrome-extension://fake-extension/"+path,
+      onMessage:{addListener(fn){listener=fn;}}}
+  };
+  await import("../worker.js");
+  const options={id:"fake-extension",url:"chrome-extension://fake-extension/options.html"};
+  const page={id:"fake-extension",tab:{id:7},frameId:0,url:"http://127.0.0.1/"};
+  const call=(m,s)=>new Promise((resolve,reject)=>{if(!listener(m,s,resolve))reject(Error("Not accepted"));});
+  assert.equal(listener({type:"set-key",key:dummy,remember:true},page,()=>{}),false);
+  assert.deepEqual(await call({type:"has-key"},options),{ok:true,available:false,remember:true});
+  assert.deepEqual(await call({type:"set-key",key:dummy,remember:true},options),{ok:true});
+  assert.deepEqual(await call({type:"has-key"},page),{ok:true,available:true});
+  assert.deepEqual(await call({type:"set-key",key:"",remember:false},options),{ok:true});
+  assert.deepEqual(await call({type:"has-key"},options),{ok:true,available:true,remember:false});
+  assert.equal(storage.local.data.apiKey,undefined);
+  assert.deepEqual(await call({type:"clear-key"},options),{ok:true});
+  assert.deepEqual(await call({type:"has-key"},options),{ok:true,available:false,remember:false});
+  delete globalThis.chrome;
+});

@@ -1,0 +1,33 @@
+import {recognize} from "./api.js";
+import {createKeyStore} from "./key-store.js";
+const keys=createKeyStore(chrome.storage);
+chrome.action.onClicked.addListener(async tab=>{
+  try{
+    await chrome.scripting.executeScript({target:{tabId:tab.id},files:["core.js","content.js"]});
+    await chrome.action.setBadgeText({tabId:tab.id,text:""});
+  }catch{
+    if(tab.id!=null) { await chrome.action.setBadgeText({tabId:tab.id,text:"!"}); await chrome.action.setTitle({tabId:tab.id,title:"SignSide cannot open on this page. Try an ordinary web page with an HTML5 video."}); }
+  }
+});
+function trustedOptions(sender){return sender.url===chrome.runtime.getURL("options.html");}
+function onPage(sender){return sender.tab?.id!=null&&sender.frameId===0&&/^https?:/.test(sender.url??"");}
+chrome.runtime.onMessage.addListener((m,s,reply)=>{
+  if(s.id!==chrome.runtime.id||!m?.type) return false;
+  if(!((onPage(s)&&["has-key","options","recognize"].includes(m.type))||(trustedOptions(s)&&["has-key","set-key","clear-key"].includes(m.type)))) return false;
+  (async()=>{
+    if(m.type==="options"){await chrome.runtime.openOptionsPage();return {};}
+    if(m.type==="set-key"){
+      const key=typeof m.key==="string"?m.key.trim():"";
+      if(typeof m.remember!=="boolean")throw Error("Choose whether to remember the key.");
+      await keys.set(key,m.remember);return {};
+    }
+    if(m.type==="clear-key"){await keys.clear();return {};}
+    const {key:apiKey,remember}=await keys.get();
+    if(m.type==="has-key")return trustedOptions(s)?{available:!!apiKey,remember}:{available:!!apiKey};
+    if(!apiKey)throw Error("Set a publishable key in SignSide options before sending.");
+    if(m.confirmed!==true||typeof m.data!=="string"||m.data.length<32||m.data.length>6000000||!/^[A-Za-z0-9+/]+={0,2}$/.test(m.data))throw Error("Invalid clip or missing confirmation.");
+    const payload=m.data; m.data=null;
+    return await recognize({key:apiKey,payload,signal:AbortSignal.timeout(95000)});
+  })().then(result=>reply({ok:true,...result}), e=>reply({ok:false,error:e.message||"Unexpected extension error."}));
+  return true;
+});

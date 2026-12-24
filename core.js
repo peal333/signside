@@ -1,0 +1,20 @@
+(function(root){
+"use strict";
+function normalize(item,offset,duration) {
+  if(!item||typeof item.start!=="number"||typeof item.end!=="number"||
+     typeof item.text!=="string"||!item.text.trim()||![offset,duration,item.start,item.end].every(Number.isFinite)) return null;
+  const a=Math.max(0,item.start),b=Math.min(duration,item.end);
+  return b>a?{start:offset+a,end:offset+b,text:item.text.trim().slice(0,600)}:null;
+}
+function cues(data,offset,duration){
+  if(!Array.isArray(data?.segments)) throw Error("The API returned no documented segments array.");
+  return data.segments.map(p=>normalize(p,offset,duration)).filter(Boolean).sort((a,b)=>a.start-b.start);
+}
+function fixture(offset,duration){
+  const labels=["[Demo] First caption","[Demo] Second caption","[Demo] Third caption"];
+  return labels.map((text,i)=>({start:offset+i*duration/3,end:offset+(i+1)*duration/3,text}));
+}
+function timestamp(sec){const n=Math.round(sec*1000);return [Math.floor(n/3600000),Math.floor(n/60000)%60,Math.floor(n/1000)%60].map(s=>String(s).padStart(2,"0")).join(":")+","+String(n%1000).padStart(3,"0");}
+function srt(c){return c.map((x,i)=>(i+1)+"\n"+timestamp(x.start)+" --> "+timestamp(x.end)+"\n"+x.text.replace(/[\r\n]+/g," ")+"\n").join("\n");}
+root.SignSideCore={cues,fixture,srt};
+})(globalThis);

@@ -1,0 +1,23 @@
+{
+  "manifest_version": 3,
+  "name": "SignSide",
+  "version": "0.2.3",
+  "description": "Preview timed English captions on authorized ASL web videos.",
+  "minimum_chrome_version": "121",
+  "permissions": [
+    "activeTab",
+    "scripting",
+    "storage"
+  ],
+  "host_permissions": [
+    "https://api.sign-speak.com/*"
+  ],
+  "action": {
+    "default_title": "SignSide: caption this video"
+  },
+  "background": {
+    "service_worker": "worker.js",
+    "type": "module"
+  },
+  "options_page": "options.html"
+}
