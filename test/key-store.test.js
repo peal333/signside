@@ -85,5 +85,14 @@ test("worker accepts key changes only from options and returns no key to content
   assert.equal(storage.local.data.apiKey,undefined);
   assert.deepEqual(await call({type:"clear-key"},options),{ok:true});
   assert.deepEqual(await call({type:"has-key"},options),{ok:true,available:false,remember:false});
+  const videoPage={...page,url:"https://www.youtube.com/watch?v=TwwryRXeJ5I"};
+  const args={href:videoPage.url,source:"blob:https://www.youtube.com/example",duration:90,mode:"live"};
+  const draft={ranges:[{start:0,end:4}],cues:[{start:0,end:4,text:"already paid"}]};
+  const saved=await call({type:"draft-save",...args,revision:null,draft},videoPage);
+  assert.equal(saved.ok,true);
+  assert.deepEqual((await call({type:"draft-load",...args},videoPage)).draft,draft);
+  assert.equal((await call({type:"draft-delete",...args,revision:saved.revision},videoPage)).ok,true);
+  assert.equal((await call({type:"draft-load",...args},videoPage)).draft,null);
+  assert.equal(listener({type:"draft-load",...args},{...videoPage,frameId:1},()=>{}),false);
   delete globalThis.chrome;
 });

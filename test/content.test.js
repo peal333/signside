@@ -4,14 +4,14 @@ import {readFileSync} from "node:fs";
 import vm from "node:vm";
 const source=readFileSync(new URL("../content.js",import.meta.url),"utf8");
 const core=readFileSync(new URL("../core.js",import.meta.url),"utf8");
-function fixture(){
-  const nodes=new Map(),frames=new Map(),calls=[],tracks=[],observers=[];
+function fixture({draft=null,mode="live",href="https://site.test/a",duration=55}={}){
+  const nodes=new Map(),frames=new Map(),calls=[],draftCalls=[],tracks=[],observers=[];
   let i=0,now=0,finish,fail,opacity="1",blobSize=256;
   const appended=[];
   const downloads=[],objects=new Map();let urlCounter=0;
   const mockURL={createObjectURL(blob){const key="blob:mock-"+(++urlCounter);objects.set(key,blob);return key;},revokeObjectURL(key){objects.delete(key)}};
-  const element=id=>({value:id==="mode"?"live":id==="caption-display"?"auto":id==="duration"?"custom":"6",style:{},hidden:true,dataset:{},children:[],remove(){this.removed=true;},removeAttribute(n){delete this[n];},load(){},append(...children){this.children.push(...children)},replaceChildren(...children){this.children=children},click(){if(this.download)downloads.push({name:this.download,blob:objects.get(this.href)})}});
-  const player=Object.assign(new EventTarget(),{clientWidth:720,clientHeight:400,readyState:4,videoWidth:720,videoHeight:400,playbackRate:1,paused:true,isConnected:true,currentSrc:"https://site.test/a.mp4",currentTime:12,duration:55,ended:false,muted:false,
+  const element=id=>({value:id==="mode"?mode:id==="caption-display"?"auto":id==="duration"?"custom":"6",style:{},hidden:true,dataset:{},children:[],remove(){this.removed=true;},removeAttribute(n){delete this[n];},load(){},append(...children){this.children.push(...children)},replaceChildren(...children){this.children=children},click(){if(this.download)downloads.push({name:this.download,blob:objects.get(this.href)})}});
+  const player=Object.assign(new EventTarget(),{clientWidth:720,clientHeight:400,readyState:4,videoWidth:720,videoHeight:400,playbackRate:1,paused:true,isConnected:true,currentSrc:"https://site.test/a.mp4",currentTime:12,duration,ended:false,muted:false,
     getBoundingClientRect(){return {width:720,height:400,left:0,top:0,right:720,bottom:400};},
     play(){this.paused=false;return Promise.resolve();},pause(){this.paused=true;this.dispatchEvent(new Event("pause"));},contains(){return false;},
     addTextTrack(){const t={cues:[],addCue(c){this.cues.push(c)},removeCue(c){this.cues=this.cues.filter(x=>x!==c)}};tracks.push(t);return t;}
@@ -23,21 +23,21 @@ function fixture(){
     if(tag==="canvas")return {getContext:()=>ctx,captureStream:()=>({getTracks:()=>[{stop:()=>stopped++}]})};
     return Object.assign(element(tag),{attachShadow(){return this.shadow={getElementById:node,children:[],append(el){this.children.push(el)}}}});
   }});
-  const window=new EventTarget(),location={href:"https://site.test/a"};
+  const window=new EventTarget(),location={href};
   class MediaRecorder{static isTypeSupported(){return true;} constructor(){this.state="inactive";this.mimeType="video/mp4";}start(){this.state="recording";}stop(){this.state="inactive";queueMicrotask(()=>{this.ondataavailable({data:new Blob([new Uint8Array(blobSize)])});this.onstop();});}}
   class FileReader{readAsDataURL(){queueMicrotask(()=>{this.result="data:video/mp4;base64,AAAB";this.onload();});}}
   class Observer{constructor(cb){this.cb=cb;observers.push(this);}observe(){}disconnect(){this.disconnected=true;}}
   const s=vm.createContext({chrome:{runtime:{async sendMessage(m){
-    calls.push(m);if(m.type==="has-key")return {ok:true,available:true};if(m.type==="recognize")return new Promise((resolve,reject)=>{finish=resolve;fail=reject;});
+    if(m.type.startsWith("draft-")){draftCalls.push(m);return draft?draft(m):{ok:true,supported:false};}calls.push(m);if(m.type==="has-key")return {ok:true,available:true};if(m.type==="recognize")return new Promise((resolve,reject)=>{finish=resolve;fail=reject;});
   }}},document,window,location,innerWidth:1200,innerHeight:900,AbortController,Blob,URL:mockURL,MediaRecorder,FileReader,MutationObserver:Observer,ResizeObserver:Observer,getComputedStyle:()=>({opacity}),VTTCue:class{constructor(startTime,endTime,text){Object.assign(this,{startTime,endTime,text});}},performance:{now:()=>now},setTimeout,clearTimeout,requestAnimationFrame(fn){frames.set(++i,fn);return i;},cancelAnimationFrame(id){frames.delete(id);}});
   vm.runInContext(core,s);vm.runInContext(source,s);
   const tick=()=>new Promise(resolve=>setImmediate(resolve));
   async function capture(finishNormally=true){
-    const start=player.currentTime,work=node("capture").onclick();
+    await tick();const start=player.currentTime,work=node("capture").onclick();
     await tick();
     if(finishNormally){const seconds=Number(node("duration").value==="custom"?node("custom-duration").value:node("duration").value);player.currentTime=start+seconds;now+=seconds*1000;for(const fn of frames.values())fn();await work;}return {work};
   }
-  return {node,player,tracks,calls,window,location,downloads,appended,setOpacity:v=>{opacity=v;},setBlobSize:n=>{blobSize=n;},finish:(...a)=>finish(...a),fail:(...a)=>fail(...a),capture,tick,setElapsed:ms=>{now=ms;},stopped:()=>stopped,mutate:records=>observers.filter(x=>!x.disconnected).forEach(x=>x.cb(records))};
+  return {node,player,tracks,calls,draftCalls,window,location,downloads,appended,setOpacity:v=>{opacity=v;},setBlobSize:n=>{blobSize=n;},finish:(...a)=>finish(...a),fail:(...a)=>fail(...a),capture,tick,setElapsed:ms=>{now=ms;},stopped:()=>stopped,mutate:records=>observers.filter(x=>!x.disconnected).forEach(x=>x.cb(records))};
 }
 test("navigation during capture stops tracks and leaves no Send preview",async()=>{
   const f=fixture(),{work}=await f.capture(false);
@@ -274,7 +274,7 @@ test("30, 60 and custom 90 seconds create complete offline timed drafts",async()
   }
 });
 test("reject invalid custom duration before recording or contacting provider",async()=>{
-  const f=fixture();f.node("duration").value="custom";
+  const f=fixture();await f.tick();f.node("duration").value="custom";
   for(const value of ["","1","121","3.5","not a number"]){
     f.node("custom-duration").value=value;f.node("custom-duration").onchange();
     await f.node("capture").onclick();
@@ -297,4 +297,37 @@ test("long recording accepts a nine MB clip and rejects clips over twenty MB",as
   assert.equal(f.node("review").hidden,true);assert.equal(f.node("send").disabled,true);
   assert.match(f.node("status").textContent,/20 MB limit/);
   assert.equal(f.calls.filter(x=>x.type==="recognize").length,0);
+});
+
+test("paid draft and edits persist, restore without recognition/key, and delete explicitly",async()=>{
+  let revision=null,saved=null;
+  const storage=async m=>{
+    if(m.type==="draft-load")return {ok:true,supported:true,revision,draft:saved};
+    assert.equal(m.revision,revision);
+    revision=String(Number(revision??0)+1);
+    saved=m.type==="draft-delete"?null:structuredClone(m.draft);
+    return {ok:true,supported:true,revision};
+  };
+  const f=fixture({draft:storage});await f.capture();const work=f.node("send").onclick({isTrusted:true});await f.tick();
+  f.finish({ok:true,segments:[{start:1,end:4,text:"paid caption"}]});await work;
+  assert.equal(saved.cues[0].text,"paid caption");assert.match(f.node("storage-status").textContent,/saved locally/i);
+  const edit=f.node("editors").children[0].children[1];edit.value="Edited paid caption";edit.onchange();await f.tick();
+  assert.equal(saved.cues[0].text,"Edited paid caption");
+  const reopened=fixture({draft:storage});await reopened.tick();
+  assert.equal(reopened.tracks[0].cues[0].text,"Edited paid caption");assert.equal(reopened.tracks[0].cues[0].startTime,13);
+  assert.equal(reopened.calls.length,0);reopened.node("export").onclick();assert.match(await reopened.downloads[0].blob.text(),/Edited paid caption/);
+  await reopened.node("clear").onclick();assert(saved);await reopened.node("clear").onclick();assert.equal(saved,null);
+  const afterDelete=fixture({draft:storage});await afterDelete.tick();assert.equal(afterDelete.tracks.length,0);
+});
+test("late restore cannot attach paid captions to a replaced source",async()=>{
+  let finish;const f=fixture({draft:()=>new Promise(resolve=>{finish=resolve;})});
+  f.player.currentSrc="https://site.test/other.mp4";f.player.dispatchEvent(new Event("emptied"));
+  finish({ok:true,supported:true,revision:"one",draft:{ranges:[{start:0,end:6}],cues:[{start:1,end:2,text:"old"}]}});await f.tick();
+  assert.equal(f.tracks.length,0);assert.equal(f.calls.length,0);
+});
+test("a failed local save keeps the successful paid SRT exportable",async()=>{
+  const f=fixture({draft:m=>m.type==="draft-load"?{ok:true,supported:true,revision:null,draft:null}:{ok:false,error:"Quota exceeded"}});
+  await f.capture();const work=f.node("send").onclick({isTrusted:true});await f.tick();f.finish({ok:true,segments:[{start:0,end:4,text:"paid caption"}]});await work;
+  assert.match(f.node("storage-status").textContent,/Not saved.*Export SRT/);f.node("export").onclick();assert.match(await f.downloads[0].blob.text(),/paid caption/);
+  assert.equal(f.calls.filter(x=>x.type==="recognize").length,1);
 });

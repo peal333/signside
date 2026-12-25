@@ -1,7 +1,11 @@
 import "./core.js";
 import {recognize} from "./api.js";
 import {createKeyStore} from "./key-store.js";
+import {createDraftStore} from "./draft-store.js";
 const keys=createKeyStore(chrome.storage);
+const drafts=createDraftStore(chrome.storage,keys.protect);
+// Restrict extension storage as the worker starts, even before a key is used.
+void keys.protect().catch(()=>{});
 chrome.action.onClicked.addListener(async tab=>{
   try{
     await chrome.scripting.executeScript({target:{tabId:tab.id},files:["core.js","content.js"]});
@@ -14,7 +18,7 @@ function trustedOptions(sender){return sender.url===chrome.runtime.getURL("optio
 function onPage(sender){return sender.tab?.id!=null&&sender.frameId===0&&/^https?:/.test(sender.url??"");}
 chrome.runtime.onMessage.addListener((m,s,reply)=>{
   if(s.id!==chrome.runtime.id||!m?.type) return false;
-  if(!((onPage(s)&&["has-key","options","recognize"].includes(m.type))||(trustedOptions(s)&&["has-key","set-key","clear-key"].includes(m.type)))) return false;
+  if(!((onPage(s)&&["has-key","options","recognize","draft-load","draft-save","draft-delete"].includes(m.type))||(trustedOptions(s)&&["has-key","set-key","clear-key"].includes(m.type)))) return false;
   (async()=>{
     if(m.type==="options"){await chrome.runtime.openOptionsPage();return {};}
     if(m.type==="set-key"){
@@ -23,6 +27,7 @@ chrome.runtime.onMessage.addListener((m,s,reply)=>{
       await keys.set(key,m.remember);return {};
     }
     if(m.type==="clear-key"){await keys.clear();return {};}
+    if(m.type.startsWith("draft-"))return drafts(m,s);
     const {key:apiKey,remember}=await keys.get();
     if(m.type==="has-key")return trustedOptions(s)?{available:!!apiKey,remember}:{available:!!apiKey};
     if(!apiKey)throw Error("Set a publishable key in SignSide options before sending.");

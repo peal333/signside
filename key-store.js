@@ -25,6 +25,7 @@ export function createKeyStore(storage) {
     return {key:isPublishableKey(selected)?selected:null,remember};
   }
   return {
+    protect:()=>run(protect),
     get:()=>run(current),
     set:(input,remember)=>run(async()=>{
       const {key:existing}=await current();
