@@ -328,6 +328,98 @@ test("late restore cannot attach paid captions to a replaced source",async()=>{
 test("a failed local save keeps the successful paid SRT exportable",async()=>{
   const f=fixture({draft:m=>m.type==="draft-load"?{ok:true,supported:true,revision:null,draft:null}:{ok:false,error:"Quota exceeded"}});
   await f.capture();const work=f.node("send").onclick({isTrusted:true});await f.tick();f.finish({ok:true,segments:[{start:0,end:4,text:"paid caption"}]});await work;
-  assert.match(f.node("storage-status").textContent,/Not saved.*Export SRT/);f.node("export").onclick();assert.match(await f.downloads[0].blob.text(),/paid caption/);
+  assert.match(f.node("storage-status").textContent,/Not saved.*export SRT/i);f.node("export").onclick();assert.match(await f.downloads[0].blob.text(),/paid caption/);
   assert.equal(f.calls.filter(x=>x.type==="recognize").length,1);
+});
+
+test("failed edit after a successful save cannot be dropped by switching modes",async()=>{
+  let saved=null,revision=null,failNext=false;
+  const storage=async m=>{
+    if(m.type==="draft-load")return {ok:true,supported:true,revision,draft:m.mode==="live"?saved:null};
+    assert.equal(m.revision,revision);
+    if(failNext){failNext=false;return {ok:false,error:"Quota exceeded"};}
+    revision=String(Number(revision??0)+1);saved=structuredClone(m.draft);
+    return {ok:true,supported:true,revision};
+  };
+  const f=fixture({draft:storage});await f.capture();const work=f.node("send").onclick({isTrusted:true});await f.tick();
+  f.finish({ok:true,segments:[{start:1,end:4,text:"Paid first version"}]});await work;
+  assert.equal(saved.cues[0].text,"Paid first version");
+  failNext=true;
+  const edit=f.node("editors").children[0].children[1];edit.value="New edited wording";edit.onchange();await f.tick();
+  assert.match(f.node("storage-status").textContent,/Not saved/);
+  assert.equal(saved.cues[0].text,"Paid first version");
+  f.node("mode").value="demo";f.node("mode").onchange();await f.tick();
+  assert.equal(f.node("mode").value,"live");
+  assert.equal(f.tracks[0].cues[0].text,"New edited wording");
+  assert.equal(f.tracks[0].cues[0].startTime,13);
+  f.node("export").onclick();
+  assert.match(await f.downloads[0].blob.text(),/New edited wording/);
+  assert.equal(f.calls.filter(x=>x.type==="recognize").length,1);
+  assert.equal(f.node("retry-save").hidden,false);
+  f.node("retry-save").onclick();await f.tick();
+  assert.equal(saved.cues[0].text,"New edited wording");
+  assert.equal(f.node("retry-save").hidden,true);
+  assert.match(f.node("storage-status").textContent,/saved locally/i);
+  f.node("mode").value="demo";f.node("mode").onchange();await f.tick();
+  assert.equal(f.node("mode").value,"demo");
+  f.node("mode").value="live";f.node("mode").onchange();await f.tick();
+  assert.equal(f.tracks.flatMap(t=>t.cues)[0].text,"New edited wording");
+  assert.equal(f.calls.filter(x=>x.type==="recognize").length,1);
+});
+
+test("queued generations do not mark the latest draft saved when only an older update succeeds",async()=>{
+  let revision=null,saved=null,pending=[];
+  const storage=async m=>{
+    if(m.type==="draft-load")return {ok:true,supported:true,revision,draft:m.mode==="demo"?saved:null};
+    assert.equal(m.revision,revision);
+    if(!saved){saved=structuredClone(m.draft);revision="first";return {ok:true,supported:true,revision};}
+    return new Promise(resolve=>pending.push({m,resolve}));
+  };
+  const f=fixture({draft:storage,mode:"demo"});await f.capture();
+  const edit=f.node("editors").children[0].children[1];
+  edit.value="First edit";edit.onchange();await f.tick();assert.equal(pending.length,1);
+  edit.value="Newest edit";edit.onchange();await f.tick();assert.equal(pending.length,1);
+  f.node("mode").value="live";f.node("mode").onchange();
+  assert.equal(f.node("mode").value,"demo");
+  let old=pending.shift();saved=structuredClone(old.m.draft);revision="second";
+  old.resolve({ok:true,supported:true,revision});await f.tick();
+  assert.equal(pending.length,1);
+  assert.match(f.node("storage-status").textContent,/Saving captions/);
+  f.node("retry-save").onclick();assert.equal(pending.length,1);
+  pending.shift().resolve({ok:false,error:"Temporary storage failure"});await f.tick();
+  assert.match(f.node("storage-status").textContent,/Not saved/);
+  assert.equal(saved.cues[0].text,"[Demo] First edit");
+  f.node("mode").value="live";f.node("mode").onchange();assert.equal(f.node("mode").value,"demo");
+  assert.equal(f.tracks[0].cues[0].text,"[Demo] Newest edit");
+  f.node("export").onclick();assert.match(await f.downloads[0].blob.text(),/\[Demo\] Newest edit/);
+  f.node("retry-save").onclick();await f.tick();
+  const latest=pending.shift();saved=structuredClone(latest.m.draft);revision="third";
+  latest.resolve({ok:true,supported:true,revision});await f.tick();
+  assert.equal(saved.cues[0].text,"[Demo] Newest edit");
+  assert.match(f.node("storage-status").textContent,/saved locally/i);
+  assert.equal(f.calls.length,0);
+});
+
+test("later queued successful save includes all edits after an earlier write fails",async()=>{
+  let revision=null,saved=null,pending=[];
+  const storage=async m=>{
+    if(m.type==="draft-load")return {ok:true,supported:true,revision,draft:null};
+    assert.equal(m.revision,revision);
+    if(!saved){saved=structuredClone(m.draft);revision="first";return {ok:true,supported:true,revision};}
+    return new Promise(resolve=>pending.push({m,resolve}));
+  };
+  const f=fixture({draft:storage,mode:"demo"});await f.capture();
+  const edit=f.node("editors").children[0].children[1];
+  edit.value="First edit";edit.onchange();await f.tick();
+  const another=f.node("editors").children[1].children[1];
+  another.value="Second edit";another.onchange();await f.tick();
+  pending.shift().resolve({ok:false,error:"Temporary storage failure"});await f.tick();
+  assert.equal(pending.length,1);
+  const latest=pending.shift();saved=structuredClone(latest.m.draft);revision="second";
+  latest.resolve({ok:true,supported:true,revision});await f.tick();
+  assert.deepEqual(saved.cues.slice(0,2).map(c=>c.text),["[Demo] First edit","[Demo] Second edit"]);
+  assert.match(f.node("storage-status").textContent,/saved locally/i);
+  f.node("mode").value="live";f.node("mode").onchange();await f.tick();
+  assert.equal(f.node("mode").value,"live");
+  assert.equal(f.calls.length,0);
 });

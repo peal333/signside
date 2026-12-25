@@ -18,7 +18,7 @@ h2 {font-size:22px;margin:0;letter-spacing:-.04em} header {display:flex;align-it
 <p class="dim" id="intro">Capture authorized ASL clips from the player. No audio recorded.</p>
 <div class="row"><label>Segment length<select id="duration"><option value="5">5 seconds</option><option value="10" selected>10 seconds</option><option value="15">15 seconds</option><option value="30">30 seconds</option><option value="60">60 seconds</option><option value="custom">Custom</option></select></label><label>Mode<select id="mode"><option value="demo">Offline demo</option><option value="live">Sign-Speak IRIS 5</option></select></label></div>
 <div id="custom-row" hidden><label>Custom duration (seconds)<input id="custom-duration" type="number" min="2" max="120" step="1" value="20"></label></div><small class="dim">Up to 120 seconds / 20 MB. Longer live clips may use more credits.</small>
-<div class="row"><button class="primary" id="capture">Capture segment</button><button id="cancel" hidden>Cancel capture</button><button id="settings">API key</button></div><div class="row" id="restore-row"><button id="restore">Restore saved captions</button></div><p id="storage-status" role="status"></p>
+<div class="row"><button class="primary" id="capture">Capture segment</button><button id="cancel" hidden>Cancel capture</button><button id="settings">API key</button></div><div class="row" id="restore-row"><button id="restore">Restore saved captions</button></div><p id="storage-status" role="status"></p><button id="retry-save" hidden>Retry local save</button>
 <div id="review" hidden><video id="preview" controls muted playsinline aria-label="Temporary captured clip preview"></video><p class="dim" id="send-notice">Only send clips you have permission to process and share. Clicking Send uploads this preview to Sign-Speak and may use credits. The provider has separate retention terms.</p><div class="row"><button class="primary" id="send" aria-describedby="send-notice" disabled>Send clip to Sign-Speak</button><button id="discard">Discard</button></div></div>
 <p id="status" role="status"></p><div id="results" hidden><div class="row"><button class="primary" id="replay">Replay captions</button><button id="export">Export SRT</button></div><div class="row" id="display-settings"><label>Caption position<select id="caption-position"><option value="bottom" selected>Bottom</option><option value="top">Top</option></select></label><label>Caption display<select id="caption-display"><option value="auto" selected>Auto</option><option value="native">Native</option><option value="overlay">Overlay</option></select></label></div><div class="row"><button id="clear">Clear captions</button></div></div>
 <div id="cue-list" hidden><p class="dim" id="summary"></p><small class="dim">Edit text, then leave the field to apply it. Export an SRT when ready.</small><div id="editors"></div></div><small class="dim" id="hint">Offline demo captions are sample text, not a translation.</small>
@@ -35,13 +35,19 @@ function updateStorageLabel(state){
   const d=state?.draft;
   q("clear").dataset.confirm="";
   q("clear").textContent=d?.saved?"Delete saved captions":"Clear captions";
+  q("retry-save").hidden=true;
   if(!d?.supported){storageStatus(d?.incompatible?"Saved captions have a different video duration. This draft stays in this tab.":"This video has no stable supported ID. Export captions before leaving.",true);return;}
+  if(d.pending){storageStatus("Saving captions locally…");return;}
+  if(installed.length&&d.generation!==d.savedGeneration){
+    storageStatus("Not saved: "+(d.saveError||"Latest changes are not saved")+" Retry local save or export SRT before leaving.",true);
+    q("retry-save").hidden=false;return;
+  }
   storageStatus(d.saved?(isDemo?"Demo draft saved locally on this device.":"Captions saved locally on this device."):"New captions will be saved locally on this device.");
 }
 async function loadDraft(state,mode){
   const r=await request(draftMessage(state,"draft-load",mode));
   if(!stillOriginal(state))return false;
-  state.draft={supported:r.supported===true,incompatible:r.incompatible===true,revision:r.revision??null,mode,saved:!!r.draft,tail:Promise.resolve()};
+  state.draft={supported:r.supported===true,incompatible:r.incompatible===true,revision:r.revision??null,mode,saved:!!r.draft,generation:0,savedGeneration:r.draft?0:null,pending:0,tail:Promise.resolve()};
   if(r.draft){
     q("mode").value=mode;hint();
     for(const range of r.draft.ranges){
@@ -56,17 +62,19 @@ function persistDraft(state){
   const d=state?.draft;
   if(!d?.supported||!installed.length||!stillOriginal(state))return Promise.resolve();
   const snapshot={ranges:ranges.map(r=>({...r})),cues:installed.map(({start,end,text})=>({start,end,text}))};
-  d.pending=(d.pending??0)+1;storageStatus("Saving captions locally…");
+  const generation=++d.generation;
+  d.pending++;updateStorageLabel(state);
   const save=d.tail.then(async()=>{
     if(!stillOriginal(state))return;
     const r=await request(draftMessage(state,"draft-save",d.mode,{revision:d.revision,draft:snapshot}));
     if(!r.supported)throw Error("This video can no longer be identified.");
-    d.revision=r.revision;d.saved=true;
+    d.revision=r.revision;d.saved=true;d.savedGeneration=generation;d.saveError=null;
   });
   d.tail=save.then(()=>{
-    d.pending--;if(stillOriginal(state)&&!d.pending)updateStorageLabel(state);
+    d.pending--;if(stillOriginal(state))updateStorageLabel(state);
   },e=>{
-    d.pending--;if(stillOriginal(state)){q("clear").textContent=d.saved?"Delete saved captions":"Clear captions";storageStatus("Not saved: "+(e.message||"Local storage unavailable")+" Export SRT before leaving.",true);}
+    d.saveError=e.message||"Local storage unavailable";
+    d.pending--;if(stillOriginal(state))updateStorageLabel(state);
   });
   return d.tail;
 }
@@ -97,7 +105,7 @@ function clear(){
   captionHost?.remove();captionHost=null;captionText=null;
   if(track){for(const cue of Array.from(track.cues??[]))track.removeCue(cue);track.mode="disabled"}
   installed=[];ranges=[];editControls=[];active=null;track=null;
-  q("results").hidden=true;q("cue-list").hidden=true;q("editors").replaceChildren();q("clear").dataset.confirm="";q("clear").textContent="Clear captions";storageStatus("");
+  q("results").hidden=true;q("cue-list").hidden=true;q("editors").replaceChildren();q("clear").dataset.confirm="";q("clear").textContent="Clear captions";q("retry-save").hidden=true;storageStatus("");
 }
 function stopSession(){
   if(captureAbort)captureAbort.abort();
@@ -147,7 +155,7 @@ function lock(on){
   busy=on;q("capture").disabled=on;q("mode").disabled=on;q("duration").disabled=on;q("custom-duration").disabled=on;
   q("send").disabled=on||!prepared;q("discard").disabled=on;
   q("replay").disabled=on||!installed.length;q("export").disabled=on||!installed.length;
-  q("clear").disabled=on;q("restore").disabled=on||!!installed.length;q("caption-position").disabled=on;q("caption-display").disabled=on;
+  q("clear").disabled=on;q("retry-save").disabled=on;q("restore").disabled=on||!!installed.length;q("caption-position").disabled=on;q("caption-display").disabled=on;
   for(const el of editControls)el.disabled=on;
 }
 function findVideo(){
@@ -370,7 +378,11 @@ q("capture").onclick=async()=>{
   finally{captureAbort=null;q("cancel").hidden=true;lock(false)}
 };
 q("mode").onchange=()=>{
-  if(installed.length&&(!session?.draft?.saved||session.draft.pending)){q("mode").value=isDemo?"demo":"live";say("Export or clear the current draft before switching modes.");return;}
+  const d=session?.draft;
+  if(installed.length&&(!d?.saved||d.pending||d.generation!==d.savedGeneration)){
+    q("mode").value=isDemo?"demo":"live";
+    say(d?.pending?"Captions are still saving. Try again in a moment.":d?.supported?"Latest captions are not saved. Retry local save or export and clear before switching modes.":"Export or clear the current draft before switching modes.");return;
+  }
   stopSession();dispose();clear();
   hint();say("Ready.");void restoreCurrent()
 };
@@ -419,6 +431,7 @@ q("clear").onclick=async()=>{
   stopSession();dispose();clear();lock(false);say("Caption draft cleared.");
 };
 q("restore").onclick=()=>restoreCurrent(q("mode").value,true);
+q("retry-save").onclick=()=>{const d=session?.draft;if(!busy&&d?.supported&&!d.pending&&d.generation!==d.savedGeneration)void persistDraft(session);};
 q("cancel").onclick=()=>captureAbort?.abort();
 q("close").onclick=close;
 q("settings").onclick=()=>request({type:"options"}).catch(e=>say(e.message));
