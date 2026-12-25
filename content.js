@@ -12,13 +12,13 @@ h2 {font-size:22px;margin:0;letter-spacing:-.04em} header {display:flex;align-it
 .cue-editor label {font-size:12px;color:#c1d8d5;margin-bottom:4px}
 .cue-editor textarea {width:100%;min-height:54px;resize:vertical;background:#173138;color:inherit;border:1px solid #52757b;border-radius:8px;padding:8px;line-height:1.35}
 .cue-editor button {min-height:30px;margin-top:4px;font-size:13px}
-#summary {margin:8px 0;font-weight:600} #editors {padding-right:4px} header{position:sticky;top:-16px;background:#102228;padding:4px 0 8px;z-index:1} #panel{scrollbar-gutter:stable}
+#summary {margin:8px 0;font-weight:600} #editors {padding-right:4px} header{position:sticky;top:0;background:#102228;padding:4px 0 8px;z-index:1} #panel:has(#results:not([hidden])) #intro,#panel:has(#results:not([hidden])) #restore-row{display:none} #results .row{margin-top:7px} #status{margin:7px 0} #storage-status{margin:6px 0} #panel{scrollbar-gutter:stable}
 </style><div id="panel" aria-label="SignSide caption controls">
 <header><h2>SignSide</h2><button id="close" type="button" aria-label="Close SignSide">Close</button></header>
-<p class="dim">Capture video from the current playback time, then review timed English captions. No audio recorded.</p>
+<p class="dim" id="intro">Capture authorized ASL clips from the player. No audio recorded.</p>
 <div class="row"><label>Segment length<select id="duration"><option value="5">5 seconds</option><option value="10" selected>10 seconds</option><option value="15">15 seconds</option><option value="30">30 seconds</option><option value="60">60 seconds</option><option value="custom">Custom</option></select></label><label>Mode<select id="mode"><option value="demo">Offline demo</option><option value="live">Sign-Speak IRIS 5</option></select></label></div>
 <div id="custom-row" hidden><label>Custom duration (seconds)<input id="custom-duration" type="number" min="2" max="120" step="1" value="20"></label></div><small class="dim">Up to 120 seconds / 20 MB. Longer live clips may use more credits.</small>
-<div class="row"><button class="primary" id="capture">Capture segment</button><button id="cancel" hidden>Cancel capture</button><button id="settings">API key</button></div><div class="row"><button id="restore">Restore saved captions</button></div><p id="storage-status" role="status"></p>
+<div class="row"><button class="primary" id="capture">Capture segment</button><button id="cancel" hidden>Cancel capture</button><button id="settings">API key</button></div><div class="row" id="restore-row"><button id="restore">Restore saved captions</button></div><p id="storage-status" role="status"></p>
 <div id="review" hidden><video id="preview" controls muted playsinline aria-label="Temporary captured clip preview"></video><p class="dim" id="send-notice">Only send clips you have permission to process and share. Clicking Send uploads this preview to Sign-Speak and may use credits. The provider has separate retention terms.</p><div class="row"><button class="primary" id="send" aria-describedby="send-notice" disabled>Send clip to Sign-Speak</button><button id="discard">Discard</button></div></div>
 <p id="status" role="status"></p><div id="results" hidden><div class="row"><button class="primary" id="replay">Replay captions</button><button id="export">Export SRT</button></div><div class="row" id="display-settings"><label>Caption position<select id="caption-position"><option value="bottom" selected>Bottom</option><option value="top">Top</option></select></label><label>Caption display<select id="caption-display"><option value="auto" selected>Auto</option><option value="native">Native</option><option value="overlay">Overlay</option></select></label></div><div class="row"><button id="clear">Clear captions</button></div></div>
 <div id="cue-list" hidden><p class="dim" id="summary"></p><small class="dim">Edit text, then leave the field to apply it. Export an SRT when ready.</small><div id="editors"></div></div><small class="dim" id="hint">Offline demo captions are sample text, not a translation.</small>
@@ -330,7 +330,7 @@ function add(clip,list,demo){
   q("results").hidden=false;q("clear").dataset.confirm="";
   q("export").textContent=demo?"Export demo SRT":"Export SRT";
   renderEditors();syncCaptionDisplay();
-  say(demo?"Offline demo: labeled samples added. Capture another non-overlapping segment or replay.":newItems.length+" draft phrases added. Review text and timing, then capture another segment or export.");
+  say(demo?"Offline demo: sample captions added. Edit, replay, or capture more.":newItems.length+" draft phrases added. Edit, replay, or capture more.");
 }
 async function replayRange(start,end){
   if(busy||!active||!session||!stillOriginal(session))return;

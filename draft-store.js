@@ -4,6 +4,8 @@ export function videoIdentity(href, source) {
   try {
     const page=new URL(href);if(!['http:','https:'].includes(page.protocol)||page.username||page.password)return null;
     const host=page.hostname;
+    const known=['www.youtube.com','youtube.com','m.youtube.com','www.tiktok.com','tiktok.com','vimeo.com','www.vimeo.com','player.vimeo.com'].includes(host);
+    if(known&&(page.protocol!=='https:'||page.port))return null;
     if(['www.youtube.com','youtube.com','m.youtube.com'].includes(host)&&page.pathname==='/watch'){
       const id=page.searchParams.get('v');return /^[A-Za-z0-9_-]{11}$/.test(id??'')?`youtube:${id}`:null;
     }
