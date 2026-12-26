@@ -32,5 +32,7 @@ function editedText(text,demo){
   if(demo){t=t.replace(/^\[Demo\]\s*/,"").trim();return t?"[Demo] "+t.slice(0,593):"";}
   return t.slice(0,600);
 }
-root.SignSideCore={cues,fixture,srt,timestamp,overlaps,editedText,capturePresets,maxDuration,maxClipBytes,durationSeconds};
+// Developer-only switch. Release builds keep sample output inaccessible.
+const debugOffline=false;
+root.SignSideCore={debugOffline,cues,fixture,srt,timestamp,overlaps,editedText,capturePresets,maxDuration,maxClipBytes,durationSeconds};
 })(globalThis);

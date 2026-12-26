@@ -4,7 +4,7 @@ import {readFileSync} from "node:fs";
 import vm from "node:vm";
 const source=readFileSync(new URL("../content.js",import.meta.url),"utf8");
 const core=readFileSync(new URL("../core.js",import.meta.url),"utf8");
-function fixture({draft=null,mode="live",href="https://site.test/a",duration=55}={}){
+function fixture({draft=null,mode="live",href="https://site.test/a",duration=55,debug=true,keyAvailable=true}={}){
   const nodes=new Map(),frames=new Map(),calls=[],draftCalls=[],tracks=[],observers=[];
   let i=0,now=0,finish,fail,opacity="1",blobSize=256;
   const appended=[];
@@ -28,9 +28,9 @@ function fixture({draft=null,mode="live",href="https://site.test/a",duration=55}
   class FileReader{readAsDataURL(){queueMicrotask(()=>{this.result="data:video/mp4;base64,AAAB";this.onload();});}}
   class Observer{constructor(cb){this.cb=cb;observers.push(this);}observe(){}disconnect(){this.disconnected=true;}}
   const s=vm.createContext({chrome:{runtime:{async sendMessage(m){
-    if(m.type.startsWith("draft-")){draftCalls.push(m);return draft?draft(m):{ok:true,supported:false};}calls.push(m);if(m.type==="has-key")return {ok:true,available:true};if(m.type==="recognize")return new Promise((resolve,reject)=>{finish=resolve;fail=reject;});
+    if(m.type.startsWith("draft-")){draftCalls.push(m);return draft?draft(m):{ok:true,supported:false};}calls.push(m);if(m.type==="has-key")return {ok:true,available:keyAvailable};if(m.type==="recognize")return new Promise((resolve,reject)=>{finish=resolve;fail=reject;});
   }}},document,window,location,innerWidth:1200,innerHeight:900,AbortController,Blob,URL:mockURL,MediaRecorder,FileReader,MutationObserver:Observer,ResizeObserver:Observer,getComputedStyle:()=>({opacity}),VTTCue:class{constructor(startTime,endTime,text){Object.assign(this,{startTime,endTime,text});}},performance:{now:()=>now},setTimeout,clearTimeout,requestAnimationFrame(fn){frames.set(++i,fn);return i;},cancelAnimationFrame(id){frames.delete(id);}});
-  vm.runInContext(core,s);vm.runInContext(source,s);
+  vm.runInContext(core,s);if(debug)s.SignSideCore.debugOffline=true;vm.runInContext(source,s);
   const tick=()=>new Promise(resolve=>setImmediate(resolve));
   async function capture(finishNormally=true){
     await tick();const start=player.currentTime,work=node("capture").onclick();
@@ -422,4 +422,22 @@ test("later queued successful save includes all edits after an earlier write fai
   f.node("mode").value="live";f.node("mode").onchange();await f.tick();
   assert.equal(f.node("mode").value,"live");
   assert.equal(f.calls.length,0);
+});
+
+
+test("release UI starts in live mode and never restores old demo drafts",async()=>{
+  const f=fixture({debug:false,mode:"demo",keyAvailable:false,draft:m=>({ok:true,supported:true,revision:null,draft:m.mode==="demo"?{ranges:[{start:0,end:6}],cues:[{start:0,end:6,text:"[Demo] old"}]}:null})});
+  await f.tick();assert.equal(f.node("mode").value,"live");assert.equal(f.node("debug-row").hidden,true);
+  assert.equal(f.node("settings").textContent,"Set API key");assert.match(f.node("key-status").textContent,/required/);
+  assert(f.draftCalls.every(m=>m.mode==="live"));assert.equal(f.tracks.length,0);
+  f.node("mode").value="demo";f.node("mode").onchange();assert.equal(f.node("mode").value,"live");
+  await f.node("capture").onclick();assert.match(f.node("status").textContent,/Add your own/);assert.equal(f.tracks.length,0);
+  assert(!f.calls.some(m=>m.type==="recognize"));
+});
+test("release build has explicit no-upload preview and live captions only",async()=>{
+  const f=fixture({debug:false,mode:"demo"});await f.tick();assert.equal(f.node("debug-row").hidden,true);
+  await f.capture();assert.equal(f.node("review").hidden,false);assert.equal(f.tracks.length,0);
+  assert(!f.calls.some(m=>m.type==="recognize"));
+  const work=f.node("send").onclick({isTrusted:true});await f.tick();f.finish({ok:true,segments:[{start:1,end:4,text:"Actual caption"}]});await work;
+  assert.equal(f.node("export").textContent,"Export SRT");assert.equal(f.tracks[0].cues[0].text,"Actual caption");
 });

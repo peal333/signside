@@ -33,3 +33,9 @@ Vimeo and TikTok v0.4.0 refreshed-page persistence independently passed: Vimeo 0
 
 ## 0.4.1 candidate: failed local-save regression
 A new mocked regression reproduces the 0.4.0 issue: persist a paid draft, edit the cue, reject only the second storage write, then switch modes. Before the change the mode switch unexpectedly cleared the newer in-memory edit because an older version was saved. The candidate tracks each queued snapshot generation separately from whether any draft exists, blocks switching modes while the latest version is unsaved, and provides Retry local save (no provider call). Three additional mocked tests passed: failed edit and local retry/reopen, older write succeeds but newer queued write fails, and earlier write fails but a newer complete snapshot succeeds. All 48 automated tests pass. No real browser or live API test of 0.4.1; prior 0.4.0 compatibility and 0.3.1 live evidence remain version-specific. No keys, credits or video uploads used. The frozen 0.3.2 judge ZIP is unchanged.
+
+## v0.5.0 release UI candidate
+
+- Default release is live-only. A source-level `debugOffline` flag enables the separately labeled sample workflow in a development build. Normal UI and worker neither restore nor mutate demo drafts; existing records are preserved. The original explicit clip preview and Send consent gate are unchanged.
+- New SignSide toolbar icon, compact brand header, API key-readiness badge, settings page, and three-step workflow. Export continues to contain only caption wording and source-video timing; on-player position is preview-only.
+- 50 Node tests passed (including the previous 48 and two release-mode regressions). Worker rejects sample draft operations in the release. No API credit or external footage used for these tests. Real Chrome checks are recorded separately.

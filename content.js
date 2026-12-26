@@ -1,12 +1,12 @@
 (()=>{
 "use strict";
 if(globalThis.SignSidePanel){globalThis.SignSidePanel.toggle();return;}
-const core=globalThis.SignSideCore,host=document.createElement("section");
+const core=globalThis.SignSideCore,debug=core.debugOffline===true,host=document.createElement("section");
 host.style.cssText="all:initial;position:fixed;right:16px;top:16px;z-index:2147483647;";
 const root=host.attachShadow({mode:"closed"});
 root.innerHTML=`<style>
 * {box-sizing:border-box} #panel {width:min(360px,calc(100vw - 32px));max-height:calc(100dvh - 32px);overflow:auto;background:#102228;color:#effaf7;border:1px solid #52757b;border-radius:14px;box-shadow:0 12px 36px #0019;padding:16px;font:15px/1.45 system-ui,sans-serif;color-scheme:dark}
-h2 {font-size:22px;margin:0;letter-spacing:-.04em} header {display:flex;align-items:center;justify-content:space-between} p {margin:10px 0} .dim{color:#c1d8d5} button,select,input,textarea {font:inherit;min-height:38px;border-radius:8px;border:1px solid #52757b;padding:6px 10px;color:inherit;background:#173138} button:disabled{opacity:.55} button:not(:disabled){cursor:pointer} button:focus-visible, input:focus-visible, select:focus-visible{outline:2px solid #ffcf8b;outline-offset:2px} .primary{background:#a3eddc;color:#062924;border-color:#a3eddc;font-weight:700} .row{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;align-items:center} .row label{flex:1;min-width:110px} .row .primary{flex:1} #results{margin-top:12px;padding-top:10px;border-top:1px solid #52757b} #display-settings{display:flex;gap:8px;align-items:flex-start} #storage-status{font-size:13px;color:#a3eddc;margin:6px 0} .warning{color:#ffddad!important} #clear{color:#ffcfbc;background:transparent;border-color:#876750} #cancel{background:transparent} textarea:focus-visible{outline:2px solid #ffcf8b;outline-offset:2px} label{display:block} label select,label input{display:block;width:100%;margin-top:4px} [hidden]{display:none!important} #status{color:#ffddad;min-height:1.4em} #preview{width:100%;max-height:150px;margin-top:8px;background:#041419} small{display:block;margin-top:8px}
+h2 {font-size:22px;margin:0;letter-spacing:-.04em} .brand{display:flex;align-items:center;gap:10px}.brandmark{width:36px;height:36px;flex:none}.eyebrow{font-size:11px;text-transform:uppercase;letter-spacing:.10em;color:#a3eddc;font-weight:700}.section-title{font-size:14px;font-weight:700;color:#effaf7;margin:10px 0 4px}.key-status{font-size:12px;color:#c1d8d5;margin:0}.pill{display:inline-flex;align-items:center;gap:5px;border:1px solid #52757b;border-radius:50px;padding:2px 8px;font-size:11px;color:#c1d8d5}.primary:not(:disabled):hover{background:#c6f9eb} button:not(:disabled):hover:not(.primary){border-color:#a3eddc} #review{border:1px solid #52757b;padding:10px;border-radius:10px;background:#0e1e23;margin:12px 0} #review .row{margin-top:5px} #intro{font-size:14px} #status:empty,#storage-status:empty{display:none} #status{font-size:13px} #close{min-width:34px;padding:4px 10px;font-size:19px;line-height:1} #debug-row{padding:8px;border:1px dashed #876750;border-radius:8px;margin:8px 0} .debug-label{color:#ffcf8b;font-size:12px} #capture-tools{display:flex;gap:8px;align-items:end} #capture-tools label{flex:1} #capture-tools button{white-space:nowrap} header {display:flex;align-items:center;justify-content:space-between} p {margin:10px 0} .dim{color:#c1d8d5} button,select,input,textarea {font:inherit;min-height:38px;border-radius:8px;border:1px solid #52757b;padding:6px 10px;color:inherit;background:#173138} button:disabled{opacity:.55} button:not(:disabled){cursor:pointer} button:focus-visible, input:focus-visible, select:focus-visible{outline:2px solid #ffcf8b;outline-offset:2px} .primary{background:#a3eddc;color:#062924;border-color:#a3eddc;font-weight:700} .row{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;align-items:center} .row label{flex:1;min-width:110px} .row .primary{flex:1} #results{margin-top:12px;padding-top:10px;border-top:1px solid #52757b} #display-settings{display:flex;gap:8px;align-items:flex-start} #storage-status{font-size:13px;color:#a3eddc;margin:6px 0} .warning{color:#ffddad!important} #clear{color:#ffcfbc;background:transparent;border-color:#876750} #cancel{background:transparent} textarea:focus-visible{outline:2px solid #ffcf8b;outline-offset:2px} label{display:block} label select,label input{display:block;width:100%;margin-top:4px} [hidden]{display:none!important} #status{color:#ffddad;min-height:1.4em} #preview{width:100%;max-height:150px;margin-top:8px;background:#041419} small{display:block;margin-top:8px}
 #cue-list {margin-top:14px;border-top:1px solid #52757b;padding-top:10px}
 .cue-editor {margin-top:10px;padding-bottom:10px;border-bottom:1px solid #35535a}
 .cue-editor label {font-size:12px;color:#c1d8d5;margin-bottom:4px}
@@ -14,22 +14,32 @@ h2 {font-size:22px;margin:0;letter-spacing:-.04em} header {display:flex;align-it
 .cue-editor button {min-height:30px;margin-top:4px;font-size:13px}
 #summary {margin:8px 0;font-weight:600} #editors {padding-right:4px} header{position:sticky;top:0;background:#102228;padding:4px 0 8px;z-index:1} #panel:has(#results:not([hidden])) #intro,#panel:has(#results:not([hidden])) #restore-row{display:none} #results .row{margin-top:7px} #status{margin:7px 0} #storage-status{margin:6px 0} #panel{scrollbar-gutter:stable}
 </style><div id="panel" aria-label="SignSide caption controls">
-<header><h2>SignSide</h2><button id="close" type="button" aria-label="Close SignSide">Close</button></header>
-<p class="dim" id="intro">Capture authorized ASL clips from the player. No audio recorded.</p>
-<div class="row"><label>Segment length<select id="duration"><option value="5">5 seconds</option><option value="10" selected>10 seconds</option><option value="15">15 seconds</option><option value="30">30 seconds</option><option value="60">60 seconds</option><option value="custom">Custom</option></select></label><label>Mode<select id="mode"><option value="demo">Offline demo</option><option value="live">Sign-Speak IRIS 5</option></select></label></div>
-<div id="custom-row" hidden><label>Custom duration (seconds)<input id="custom-duration" type="number" min="2" max="120" step="1" value="20"></label></div><small class="dim">Up to 120 seconds / 20 MB. Longer live clips may use more credits.</small>
-<div class="row"><button class="primary" id="capture">Capture segment</button><button id="cancel" hidden>Cancel capture</button><button id="settings">API key</button></div><div class="row" id="restore-row"><button id="restore">Restore saved captions</button></div><p id="storage-status" role="status"></p><button id="retry-save" hidden>Retry local save</button>
-<div id="review" hidden><video id="preview" controls muted playsinline aria-label="Temporary captured clip preview"></video><p class="dim" id="send-notice">Only send clips you have permission to process and share. Clicking Send uploads this preview to Sign-Speak and may use credits. The provider has separate retention terms.</p><div class="row"><button class="primary" id="send" aria-describedby="send-notice" disabled>Send clip to Sign-Speak</button><button id="discard">Discard</button></div></div>
-<p id="status" role="status"></p><div id="results" hidden><div class="row"><button class="primary" id="replay">Replay captions</button><button id="export">Export SRT</button></div><div class="row" id="display-settings"><label>Caption position<select id="caption-position"><option value="bottom" selected>Bottom</option><option value="top">Top</option></select></label><label>Caption display<select id="caption-display"><option value="auto" selected>Auto</option><option value="native">Native</option><option value="overlay">Overlay</option></select></label></div><div class="row"><button id="clear">Clear captions</button></div></div>
-<div id="cue-list" hidden><p class="dim" id="summary"></p><small class="dim">Edit text, then leave the field to apply it. Export an SRT when ready.</small><div id="editors"></div></div><small class="dim" id="hint">Offline demo captions are sample text, not a translation.</small>
+<header><div class="brand"><svg class="brandmark" viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="11" fill="#a3eddc"/><path d="M10 11h20v15H19l-6 4v-4h-3z" fill="#102228"/><path d="M14 16h12m-12 5h9" stroke="#a3eddc" stroke-width="2.5" stroke-linecap="round"/></svg><div><h2>SignSide</h2><span class="eyebrow">ASL → English</span></div></div><button id="close" type="button" aria-label="Close SignSide" title="Close SignSide">×</button></header>
+<p class="dim" id="intro">Turn a segment of an ASL video into editable English captions. Powered by Sign-Speak IRIS 5.</p>
+<div class="row" id="key-row"><span class="pill" id="key-status" role="status">Checking API key…</span><button id="settings">API key</button></div>
+<p class="section-title">1 · Capture a segment</p><div class="row"><label>Segment length<select id="duration"><option value="5">5 seconds</option><option value="10" selected>10 seconds</option><option value="15">15 seconds</option><option value="30">30 seconds</option><option value="60">60 seconds</option><option value="custom">Custom</option></select></label><div id="debug-row" hidden><label class="debug-label">Debug mode<select id="mode"><option value="live" selected>Sign-Speak IRIS 5</option><option value="demo">Offline demo (sample)</option></select></label></div></div>
+<div id="custom-row" hidden><label>Custom duration (seconds)<input id="custom-duration" type="number" min="2" max="120" step="1" value="20"></label></div><small class="dim">Start at the current playhead. Up to 120 s / 20 MB; longer clips may cost more credits.</small>
+<div class="row"><button class="primary" id="capture">Capture segment</button><button id="cancel" hidden>Cancel capture</button></div><div class="row" id="restore-row"><button id="restore">Restore saved captions</button></div><p id="storage-status" role="status"></p><button id="retry-save" hidden>Retry local save</button>
+<div id="review" hidden><p class="section-title">2 · Review &amp; translate</p><video id="preview" controls muted playsinline aria-label="Temporary captured clip preview"></video><p class="dim" id="send-notice">Only send clips you have permission to share. This sends the video-only preview to Sign-Speak and may use credits. Provider retention terms apply.</p><div class="row"><button class="primary" id="send" aria-describedby="send-notice" disabled>Send clip to Sign-Speak</button><button id="discard">Discard</button></div></div>
+<p id="status" role="status"></p><div id="results" hidden><p class="section-title">3 · Review &amp; export captions</p><div class="row"><button class="primary" id="replay">Replay captions</button><button id="export">Export SRT</button></div><div class="row" id="display-settings"><label>Caption position<select id="caption-position"><option value="bottom" selected>Bottom</option><option value="top">Top</option></select></label><label>Caption display<select id="caption-display"><option value="auto" selected>Auto</option><option value="native">Native</option><option value="overlay">Overlay</option></select></label></div><div class="row"><button id="clear">Clear captions</button></div></div>
+<div id="cue-list" hidden><p class="dim" id="summary"></p><small class="dim">Edit wording to correct a draft, then leave the field to save it. Review signing and timing before publishing.</small><div id="editors"></div></div><small class="dim" id="hint">Offline demo captions are sample text, not a translation.</small>
 </div>`;
-const q=id=>root.getElementById(id);document.documentElement.append(host);
+const q=id=>root.getElementById(id);
+q("debug-row").hidden=!debug;
+if(!debug)q("mode").value="live";
+document.documentElement.append(host);
 let prepared=null,url=null,captureAbort=null,busy=false,active=null,track=null,installed=[],detach=null,replayEnd=null;
 let stopWatching=null,session=null,ranges=[],isDemo=false,editControls=[],sending=false;
 let captionHost=null,captionText=null;
 const say=s=>q("status").textContent=s;
 function storageStatus(text,warning=false){q("storage-status").textContent=text;q("storage-status").className=warning?"warning":"";}
-function hint(){q("hint").textContent=q("mode").value==="live"?"Live mode: only your confirmed clip is sent to Sign-Speak; a request may consume credits.":"Offline demo captions are labeled sample text, not a translation.";}
+function mode(){return debug&&q("mode").value==="demo"?"demo":"live";}
+function hint(){q("hint").textContent=mode()==="live"?"Video-only capture. Exported SRT preserves the original video timing.":"DEBUG · Offline demo captions are labeled sample text, not a translation.";}
+async function refreshKeyStatus(){
+  if(debug){q("key-status").textContent="Debug build · sample mode available";return;}
+  try{const {available}=await request({type:"has-key"});q("key-status").textContent=available?"● API key configured":"API key required for translation";q("settings").textContent=available?"Manage key":"Set API key";}
+  catch(e){q("key-status").textContent="Could not check API key";}
+}
 function draftMessage(state,type,mode,extra={}){return {type,mode,href:state.href,source:state.source,duration:state.duration,...extra};}
 function updateStorageLabel(state){
   const d=state?.draft;
@@ -45,6 +55,7 @@ function updateStorageLabel(state){
   storageStatus(d.saved?(isDemo?"Demo draft saved locally on this device.":"Captions saved locally on this device."):"New captions will be saved locally on this device.");
 }
 async function loadDraft(state,mode){
+  if(mode==="demo"&&!debug)return false;
   const r=await request(draftMessage(state,"draft-load",mode));
   if(!stillOriginal(state))return false;
   state.draft={supported:r.supported===true,incompatible:r.incompatible===true,revision:r.revision??null,mode,saved:!!r.draft,generation:0,savedGeneration:r.draft?0:null,pending:0,tail:Promise.resolve()};
@@ -78,14 +89,15 @@ function persistDraft(state){
   });
   return d.tail;
 }
-async function restoreCurrent(preferred=q("mode").value,searchBoth=false){
+async function restoreCurrent(preferred=mode(),searchBoth=false){
+  if(!debug)preferred="live";
   if(busy||installed.length)return;
   lock(true);
   try{
     const v=findVideo();
     if(!session||session.video!==v||!stillOriginal(session)){stopSession();dispose();clear();watchSource(v);}
     const state=session;
-    if(searchBoth&&preferred==="demo"&&await loadDraft(state,"live"))return;
+    if(debug&&searchBoth&&preferred==="demo"&&await loadDraft(state,"live"))return;
     if(stillOriginal(state))await loadDraft(state,preferred);
   }catch(e){if(!installed.length)storageStatus("Could not load local captions. "+(e.message||"Try Restore saved captions again."),true);}
   finally{lock(false);}
@@ -150,7 +162,7 @@ function watchSource(video){
   };
   return state;
 }
-globalThis.SignSidePanel={toggle(){if(host.style.display==="none"){host.style.display="block";if(!busy&&!installed.length){say("Ready. Restore saved captions or capture a segment.");void restoreCurrent(q("mode").value,true);}}else close();}};
+globalThis.SignSidePanel={toggle(){if(host.style.display==="none"){host.style.display="block";void refreshKeyStatus();if(!busy&&!installed.length){say("Ready. Restore saved captions or capture a segment.");void restoreCurrent(mode(),true);}}else close();}};
 function lock(on){
   busy=on;q("capture").disabled=on;q("mode").disabled=on;q("duration").disabled=on;q("custom-duration").disabled=on;
   q("send").disabled=on||!prepared;q("discard").disabled=on;
@@ -173,7 +185,7 @@ function mimeFor(live){
   const mp4=["video/mp4;codecs=avc1.42001f","video/mp4;codecs=avc1.4d0029","video/mp4;codecs=avc1"];
   const candidates=live?mp4:[...mp4,"video/webm;codecs=vp8","video/webm"];
   const found=candidates.find(t=>MediaRecorder.isTypeSupported(t));
-  if(!found)throw Error(live?"This Chrome build lacks H.264 MP4 recording. Offline demo can still use WebM.":"No supported video recorder found.");return found;
+  if(!found)throw Error(live?"This Chrome build lacks H.264 MP4 recording. Choose another Chrome build with H.264 MP4 support.":"No supported video recorder found.");return found;
 }
 async function record(v,seconds,live,signal,progress){
   const canvas=document.createElement("canvas"),scale=Math.min(1,720/Math.max(v.videoWidth,v.videoHeight));
@@ -348,7 +360,7 @@ async function replayRange(start,end){
 function base64(blob){return new Promise((resolve,reject)=>{const r=new FileReader();r.onerror=()=>reject(Error("Could not encode the clip."));r.onload=()=>resolve(String(r.result).split(",")[1]);r.readAsDataURL(blob)})}
 q("capture").onclick=async()=>{
   if(busy)return;
-  dispose();const live=q("mode").value==="live";lock(true);
+  dispose();const live=mode()==="live";lock(true);
   const controller=new AbortController();captureAbort=controller;
   try{
     const duration=core.durationSeconds(q("duration").value,q("custom-duration").value);
@@ -378,6 +390,7 @@ q("capture").onclick=async()=>{
   finally{captureAbort=null;q("cancel").hidden=true;lock(false)}
 };
 q("mode").onchange=()=>{
+  if(!debug){q("mode").value="live";return;}
   const d=session?.draft;
   if(installed.length&&(!d?.saved||d.pending||d.generation!==d.savedGeneration)){
     q("mode").value=isDemo?"demo":"live";
@@ -430,11 +443,13 @@ q("clear").onclick=async()=>{
   }
   stopSession();dispose();clear();lock(false);say("Caption draft cleared.");
 };
-q("restore").onclick=()=>restoreCurrent(q("mode").value,true);
+q("restore").onclick=()=>restoreCurrent(mode(),true);
 q("retry-save").onclick=()=>{const d=session?.draft;if(!busy&&d?.supported&&!d.pending&&d.generation!==d.savedGeneration)void persistDraft(session);};
 q("cancel").onclick=()=>captureAbort?.abort();
 q("close").onclick=close;
 q("settings").onclick=()=>request({type:"options"}).catch(e=>say(e.message));
 window.addEventListener("pagehide",destroy);
-say("Ready. Start with an authorized, ordinary HTML5 video.");void restoreCurrent(q("mode").value,true);
+hint();void refreshKeyStatus();
+window.addEventListener("focus",()=>{if(host.style.display!=="none")void refreshKeyStatus();});
+say("Ready. Seek to the signing you want to caption.");void restoreCurrent(mode(),true);
 })();

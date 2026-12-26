@@ -88,6 +88,7 @@ test("worker accepts key changes only from options and returns no key to content
   const videoPage={...page,url:"https://www.youtube.com/watch?v=TwwryRXeJ5I"};
   const args={href:videoPage.url,source:"blob:https://www.youtube.com/example",duration:90,mode:"live"};
   const draft={ranges:[{start:0,end:4}],cues:[{start:0,end:4,text:"already paid"}]};
+  assert.equal((await call({type:"draft-load",...args,mode:"demo"},videoPage)).ok,false);
   const saved=await call({type:"draft-save",...args,revision:null,draft},videoPage);
   assert.equal(saved.ok,true);
   assert.deepEqual((await call({type:"draft-load",...args},videoPage)).draft,draft);

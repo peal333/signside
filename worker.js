@@ -27,7 +27,10 @@ chrome.runtime.onMessage.addListener((m,s,reply)=>{
       await keys.set(key,m.remember);return {};
     }
     if(m.type==="clear-key"){await keys.clear();return {};}
-    if(m.type.startsWith("draft-"))return drafts(m,s);
+    if(m.type.startsWith("draft-")){
+      if(m.mode==="demo"&&!globalThis.SignSideCore.debugOffline)throw Error("Offline demo is disabled in this build.");
+      return drafts(m,s);
+    }
     const {key:apiKey,remember}=await keys.get();
     if(m.type==="has-key")return trustedOptions(s)?{available:!!apiKey,remember}:{available:!!apiKey};
     if(!apiKey)throw Error("Set a publishable key in SignSide options before sending.");
