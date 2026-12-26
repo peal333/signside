@@ -68,27 +68,49 @@ globalThis.SignSidePanelUI = function (root) {
   #count {min-width:20px;padding:2px 6px;background:#29434a;border-radius:6px;font-size:12px;line-height:1.25}
   #tab-draft[aria-selected=true] #count {background:#20463f;color:var(--mint)}
 
-  /* The light green spans describe successful captures only. The playhead
-     stays visible at both ends, without extending or trimming the spans. */
-  #player {background:var(--deep);border-bottom:1px solid var(--line);padding:14px var(--pad)}
-  #clock {justify-content:space-between}
+  /* The track shows source time. The input's full height is a hit target. */
+  #player {--draft-green:#58e498;--clip-orange:#ffad54;background:var(--deep);
+    border-bottom:1px solid var(--line);padding:14px var(--pad)}
+  #clock {justify-content:space-between;flex-wrap:wrap}
   .time {font-size:27px;line-height:1.15;letter-spacing:-.04em;font-weight:650;
     font-variant-numeric:tabular-nums;align-items:baseline;gap:7px;flex-wrap:wrap}
   #total {font-size:18px;font-weight:500;letter-spacing:-.02em;color:var(--muted)}
-  #playback-state {font-size:12px;font-weight:600;color:var(--muted)}
-  #timeline {position:relative;height:10px;margin:15px 1px 12px;background:#385058;border-radius:3px}
-  #segments {position:absolute;inset:0;overflow:hidden;border-radius:inherit}
-  #segments span {position:absolute;top:0;bottom:0;background:var(--mint)}
-  #playhead {position:absolute;left:0;top:-5px;bottom:-4px;transform:translateX(-50%);
-    background:var(--amber);width:3px;box-shadow:0 0 0 1px #392411b3;border-radius:2px}
-  #playhead::before {content:"";position:absolute;top:-2px;left:-3px;width:9px;height:7px;
-    background:var(--amber);clip-path:polygon(0 0,100% 0,100% 58%,50% 100%,0 58%)}
-  #progress-label {font-size:13px;color:#d2e4e3;font-weight:540;font-variant-numeric:tabular-nums}
-  #timeline[hidden] + #progress-label:not(:empty) {margin-top:6px}
-  #panel[data-draft=true] #player:has(#timeline:not([hidden])) #progress-label {cursor:help}
+  #playback-state {font-size:12px;font-weight:600;color:var(--muted);font-variant-numeric:tabular-nums}
+  #player:has(#seek-target:not([hidden])) #playback-state {color:var(--mint)}
+  #timeline {position:relative;height:36px;margin:0 2px;border-radius:6px}
+  #rail {position:absolute;inset:12px 0;background:#3a535b;border-radius:5px;overflow:hidden}
+  #segments {position:absolute;inset:0}
+  #segments span,#pending-range {position:absolute;top:0;bottom:0}
+  #segments span {background:var(--draft-green)}
+  #pending-range,#clip-state::before {
+    background:repeating-linear-gradient(120deg,var(--clip-orange) 0 4px,#df782e 4px 6px)}
+  #playhead,#seek-target {position:absolute;left:0;top:50%;transform:translate(-50%,-50%);pointer-events:none}
+  #playhead {width:12px;height:23px;background:#f7fffe;border:2px solid #102629;
+    border-radius:5px;box-shadow:0 1px 4px #0006}
+  #playhead::after {content:"";position:absolute;inset:5px 3px;background:#405c61;border-radius:2px}
+  #seek-target {width:2px;height:20px;background:white;box-shadow:0 0 0 1px #102629;border-radius:2px}
+  #seek-target::before {content:"";position:absolute;left:-3px;top:-4px;border:4px solid transparent;border-top-color:white}
+  #seek {position:absolute;inset:0;width:100%;height:100%;min-height:0;
+    margin:0;padding:0;border:0;opacity:0;cursor:pointer;touch-action:none}
+  #seek:disabled {cursor:default;touch-action:auto}
+  #timeline:has(#seek:focus-visible)::after {content:"";position:absolute;inset:3px -7px;
+    border-radius:7px;outline:2px solid var(--mint);pointer-events:none}
+  #timeline:has(#seek:enabled:hover) #rail {background:#4b656d}
+  #timeline:has(#seek:enabled:hover) #playhead {box-shadow:0 0 0 3px #d6fff831}
+  #legend {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;
+    gap:4px 10px;font-variant-numeric:tabular-nums}
+  #progress-label {font-size:13px;color:#d2e4e3;font-weight:540}
+  #clip-state,#seek-hint {font-size:12px;font-weight:540;color:var(--muted)}
+  #clip-state {color:#ffbe7b}
+  #progress-label,#clip-state {display:flex;align-items:center;gap:7px}
+  #panel[data-draft=true] #progress-label {cursor:help}
+  #panel[data-draft=true] #progress-label::before,#clip-state::before {
+    content:"";flex:none;width:10px;height:10px;border-radius:3px}
+  #panel[data-draft=true] #progress-label::before {background:var(--draft-green)}
   #progress-label:empty,#gap-note:empty,#status:empty,#storage-status:empty {display:none}
-  #panel[data-draft=true] #timeline:not([hidden]) + #progress-label::before {
-    content:"";display:inline-block;width:9px;height:9px;border-radius:2px;background:var(--mint);margin-right:7px}
+  #player[data-locked=true] .gap {display:none}
+  #player[data-locked=true] #playhead {width:5px;border-width:1px}
+  #player[data-locked=true] #playhead::after {display:none}
   .gap {display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px}
   .gap:has(#jump:not([hidden]),#gap-note:not(:empty)) {margin-top:9px}
   #gap-note {font-size:12px;color:var(--muted);flex:1 1 126px}
@@ -209,7 +231,8 @@ globalThis.SignSidePanelUI = function (root) {
   }
   @media (forced-colors:active) {
     #tabs [aria-selected=true] {border-bottom:3px solid Highlight}
-    #timeline {outline:1px solid CanvasText}
+    #rail {outline:1px solid CanvasText}
+    #pending-range {forced-color-adjust:none;background:repeating-linear-gradient(120deg,CanvasText 0 3px,Canvas 3px 6px)}
     #segments span {forced-color-adjust:none;background:Highlight}
     #playhead {forced-color-adjust:none;background:CanvasText;outline:1px solid Canvas}
   }
@@ -247,10 +270,22 @@ globalThis.SignSidePanelUI = function (root) {
         <div class="time"><span class="sr">Elapsed time</span><span id="elapsed">–:––</span><span id="total" hidden></span></div>
         <span id="playback-state">Looking for video</span>
       </div>
-      <div id="timeline" role="img" aria-label="Captured segments" hidden>
-        <div id="segments"></div><div id="playhead"></div>
+      <div id="timeline" hidden>
+        <div id="rail">
+          <div id="segments" role="img" aria-label="No draft segments yet"></div>
+          <div id="pending-range" aria-hidden="true" hidden></div>
+        </div>
+        <div id="playhead" aria-hidden="true"></div>
+        <div id="seek-target" aria-hidden="true" hidden></div>
+        <input id="seek" type="range" min="0" max="1" step="any" disabled
+          aria-label="Seek video" aria-describedby="seek-help segments clip-state">
       </div>
-      <p id="progress-label" title="Time in clips with drafts. Check individual caption timings before publishing." aria-describedby="range-help"></p>
+      <p class="sr" id="seek-help"></p>
+      <div id="legend">
+        <p id="progress-label" title="Time in clips with drafts. Check individual caption timings before publishing." aria-describedby="range-help"></p>
+        <span id="clip-state" hidden></span>
+        <span id="seek-hint" hidden></span>
+      </div>
       <p class="sr" id="range-help">Drafted video segments can include time without a caption. Review wording and timing before publishing.</p>
       <div class="gap">
         <button id="find-video" aria-describedby="gap-note" hidden>Find video</button>
@@ -410,7 +445,7 @@ globalThis.SignSidePanelUI = function (root) {
       : "Move the video to the first sign. Capture a short clip, then check the private preview before sending.";
     q("capture-title").textContent = sending ? "Translation" : prepared ? "Preview" : "Capture";
     q("capture-view").hidden = !!previewing();
-    q("player").hidden = !!previewing();
+    q("player").hidden = false;
     tab("draft").disabled = !!(recording || previewing());
     if (tab("draft").disabled) selected = "capture";
     if (!hasDraft) cancelDelete();

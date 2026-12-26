@@ -75,7 +75,9 @@ test("panel markup has unique IDs and accessible names reference real elements",
   for(const [,names] of html.matchAll(/aria-(?:labelledby|describedby|controls)="([^"]+)"/g)){
     for(const name of names.split(" "))assert.ok(ids.includes(name),"Missing referenced element "+name);
   }
-  assert.match(html,/id="timeline" role="img"/);
+  assert.match(html,/id="segments" role="img"/);
+  assert.match(html,/id="seek" type="range"/);
+  assert.match(html,/aria-label="Seek video" aria-describedby="seek-help segments clip-state"/);
   assert.match(html,/id="send" aria-describedby="send-notice clip-info" disabled/);
 });
 

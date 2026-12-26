@@ -135,3 +135,17 @@ test("an unavailable listener cannot cause a resend, extra poll or false complet
   }),/may still complete and use quota/);
   assert.deepEqual(methods,["POST"]);assert.deepEqual(stages,["sending","in_progress"]);
 });
+
+test("seek targets respect finite source bounds, holes, direction and unavailable windows",()=>{
+  const windows={length:3,start:i=>[3,13,20][i],end:i=>[7,16,35][i]};
+  const target=(t,d=0)=>c.seekTarget(windows,30,t,d);
+  assert.equal(target(-50),3);assert.equal(target(99),30);
+  assert.equal(target(5.75),5.75);assert.equal(target(7),7);
+  assert.equal(target(8),7);assert.equal(target(12),13);
+  assert.equal(target(8,1),13);assert.equal(target(12,-1),7);
+  assert.equal(target(19,-1),16);assert.equal(target(18,1),20);
+  for(const length of [NaN,Infinity,-2,0,2])assert.equal(c.seekTarget(windows,length,3),null);
+  for(const unavailable of [undefined,{length:0},{length:1,start:()=>4,end:()=>4},
+    {length:1,start:()=>NaN,end:()=>5}])assert.equal(c.seekTarget(unavailable,30,8),null);
+  assert.equal(target(NaN),null);
+});

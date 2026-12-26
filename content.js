@@ -16,8 +16,7 @@ function say(text,tone=""){
   q("status").dataset.tone=tone;
   q("status").textContent=text;
 }
-// The player clock is read-only. The playhead follows media events, never a
-// timer, and only a draft change or a new duration rebuilds the range markers.
+// The playhead is always read from media time. Only a draft or duration change rebuilds the green markers.
 function playable(v){
   return v&&v.readyState>=2&&v.videoWidth>0&&Number.isFinite(v.duration)&&v.duration>0;
 }
@@ -35,9 +34,129 @@ function paintRanges(state){
     mark.style.width=(r.end-r.start)/t.duration*100+"%";
     return mark;
   }));
-  q("timeline").setAttribute?.("aria-label",t?.segments.length?
+  q("segments").setAttribute?.("aria-label",t?.segments.length?
     "Draft capture ranges: "+t.segments.map(r=>core.clock(r.start)+" to "+core.clock(r.end)).join(", "):
     "No draft segments yet");
+}
+const seek=q("seek");
+let drag=null,hover=null;
+function canSeek(state){
+  if(!state||!stillOriginal(state)||busy||prepared||state.landing)return false;
+  const v=state.video;
+  return v.readyState>=1&&core.seekTarget(v.seekable,v.duration,v.currentTime)!==null;
+}
+function resetPointer(){
+  const id=drag?.id;
+  drag=hover=null;
+  if(id!=null&&seek.hasPointerCapture?.(id))seek.releasePointerCapture(id);
+}
+function pointerTarget(event,state){
+  const {left,width}=seek.getBoundingClientRect();
+  if(!(width>0))return null;
+  const v=state.video;
+  return core.seekTarget(v.seekable,v.duration,(event.clientX-left)/width*v.duration);
+}
+function seekVideo(state,time,direction=0){
+  resetPointer();
+  if(!canSeek(state))return refreshTimeline();
+  const v=state.video;
+  const target=core.seekTarget(v.seekable,v.duration,time,direction);
+  if(target===null)return refreshTimeline();
+  // Even choosing the same time is a new manual selection. It must not
+  // inherit a jump's short gap limit or a previous cue's replay stop.
+  state.limit=null;
+  if(q("status").dataset.tone==="jump")say("");
+  q("results").dataset.replaying="no";replayEnd=null;
+  try{v.currentTime=target;}
+  catch{say("The player could not seek there. Try its own controls.","error");}
+  refreshTimeline();
+}
+// Keep playback untouched during a drag. The white handle follows media
+// events, while only the small guide and time readout preview the target.
+seek.onpointerdown=event=>{
+  if(event.button!==0||event.isPrimary===false||drag||!canSeek(session))return;
+  event.preventDefault();
+  seek.focus({preventScroll:true});
+  const state=session;
+  const time=pointerTarget(event,state);
+  if(time===null)return;
+  seek.setPointerCapture(event.pointerId);
+  drag={state,duration:state.video.duration,id:event.pointerId};
+  hover=time;
+  refreshTimeline();
+};
+seek.onpointermove=event=>{
+  if((drag&&drag.id!==event.pointerId)||(!drag&&event.pointerType==="touch")||!canSeek(session))return;
+  hover=pointerTarget(event,session);
+  refreshTimeline();
+};
+seek.onpointerup=event=>{
+  if(!drag||drag.id!==event.pointerId)return;
+  const {state,duration}=drag;
+  if(!canSeek(state)||duration!==state.video.duration)return cancelSeek();
+  seekVideo(state,pointerTarget(event,state));
+};
+function cancelSeek(){
+  if(!drag&&hover===null)return;
+  resetPointer();refreshTimeline();
+}
+seek.onpointercancel=seek.onlostpointercapture=seek.onblur=cancelSeek;
+seek.onpointerleave=()=>{if(!drag)cancelSeek();};
+seek.onkeydown=event=>{
+  if(event.key==="Escape"){cancelSeek();return;}
+  if(event.altKey||event.ctrlKey||event.metaKey||!canSeek(session))return;
+  const v=session.video,step=event.shiftKey?5:1;
+  const delta={ArrowLeft:-step,ArrowDown:-step,ArrowRight:step,ArrowUp:step,
+    PageDown:-10,PageUp:10,Home:-v.duration,End:v.duration}[event.key];
+  if(typeof delta!=="number")return;
+  event.preventDefault();
+  if(!drag)seekVideo(session,v.currentTime+delta,Math.sign(delta));
+};
+// Native range input also supports adjustments from assistive technology.
+seek.oninput=()=>{if(!drag)seekVideo(session,Number(seek.value));};
+function paintSeek(state,status){
+  const v=state?.video,t=state?.timeline,recording=state?.recording;
+  const clip=prepared||(sending&&!sending.settled?sending:null);
+  const lock=recording?"capture":prepared?"preview":clip?"translation":"";
+  const label=recording?"Recording":prepared?"Not sent":clip?"Processing":"";
+  const orange=q("pending-range");
+  orange.hidden=!t||!label;
+  q("clip-state").hidden=orange.hidden;
+  if(q("clip-state").textContent!==label)q("clip-state").textContent=label;
+  if(!orange.hidden){
+    const start=recording?recording.start:clip.offset;
+    const end=recording?Math.min(v.currentTime,recording.end):start+clip.duration;
+    orange.style.left=start/t.duration*100+"%";
+    orange.style.width=Math.max(0,Math.min(end,t.duration)-start)/t.duration*100+"%";
+  }
+  q("player").dataset.locked=String(!!lock);
+  const disabled=!t||!canSeek(state);
+  if(disabled||(drag&&(drag.state!==state||drag.duration!==v.duration)))resetPointer();
+  if(hover!==null)hover=core.seekTarget(v.seekable,t.duration,hover);
+  seek.disabled=disabled;
+  const target=q("seek-target");
+  target.hidden=hover===null;
+  const hint=disabled?"Seeking unavailable":"Click or drag to seek";
+  q("seek-hint").hidden=!t||!!lock;
+  if(q("seek-hint").textContent!==hint)q("seek-hint").textContent=hint;
+  const help=lock?"Seeking locked during "+lock+".":disabled?hint:
+    "Click or drag to seek. Arrow keys move 1 second, Shift with arrows moves 5. Home and End jump to seekable limits.";
+  if(q("seek-help").textContent!==help)q("seek-help").textContent=help;
+  if(t){
+    const actual=Math.min(t.duration,Math.max(0,v.currentTime||0));
+    q("playhead").style.left=actual/t.duration*100+"%";
+    if(hover!==null){
+      target.style.left=hover/t.duration*100+"%";
+      status="Seek to "+core.clock(hover);
+    }
+    if(lock)status="Locked for "+lock;
+    const value=drag?hover:actual;
+    const valueText=core.clock(value)+" of "+core.clock(t.duration);
+    if(seek.max!==String(t.duration))seek.max=String(t.duration);
+    if(seek.value!==String(value))seek.value=String(value);
+    if(seek.getAttribute?.("aria-valuetext")!==valueText)seek.setAttribute?.("aria-valuetext",valueText);
+  }
+  if(q("playback-state").textContent!==status)q("playback-state").textContent=status;
 }
 function refreshTimeline(rebuild=false){
   const state=session,v=state?.video;
@@ -52,8 +171,7 @@ function refreshTimeline(rebuild=false){
   if(q("elapsed").textContent!==clock)q("elapsed").textContent=clock;
   const status=!v?"No video":v.duration===Infinity?"Live / indefinite":!t?"Loading":
     v.seeking?"Seeking":v.ended?"Ended":v.paused?"Paused":"Playing";
-  if(q("playback-state").textContent!==status)q("playback-state").textContent=status;
-  if(t)q("playhead").style.left=Math.min(1,Math.max(0,(time||0)/t.duration))*100+"%";
+  paintSeek(state,status);
   const gap=core.nextGap(t,v?.seekable);
   const jump=q("jump");
   jump.hidden=!t||!ranges.length;
@@ -227,12 +345,13 @@ function clear(){
   refreshTimeline(true);syncUI();ui.show("capture");
 }
 function stopSession(){
+  resetPointer();
   if(captureAbort)captureAbort.abort();
   stopWatching?.();stopWatching=null;session=null;
   if(sending)finishTranslation(sending);
 }
 function close(){
-  ui.close();captureAbort?.abort();dispose();
+  resetPointer();ui.close();captureAbort?.abort();dispose();
   if(!installed.length&&!sending)stopSession();
   host.style.display="none";
 }
@@ -272,7 +391,7 @@ function watchSource(video){
     if(!Object.is(video.duration,state.duration)){
       const was=state.duration;
       state.duration=video.duration;
-      state.limit=null;
+      resetPointer();state.limit=null;
       const changed=!playable(video)||Math.abs(was-state.duration)>=.5;
       if(changed){
         if(captureAbort)captureAbort.abort();
@@ -400,7 +519,7 @@ async function record(v,seconds,live,signal,progress,limit){
         if(done)return;
         if(!v.isConnected||v.currentSrc!==source){stop("The original video changed.");return;}
         if(v.currentTime-start>=seconds||v.ended||(limit&&v.currentTime>=limit.end)){stop();return;}
-        const second=Math.floor(Math.max(0,v.currentTime-start));if(second!==lastSecond){lastSecond=second;progress?.(second,Math.ceil(Math.min(seconds,v.duration-start)));}
+        const second=Math.floor(Math.max(0,v.currentTime-start));if(second!==lastSecond){lastSecond=second;progress?.(second,Math.ceil(Math.min(seconds,v.duration-start)),start);}
         if(performance.now()-wall>1000&&(performance.now()-wall)/1000-(v.currentTime-start)>.55){stop("Playback stalled. No clip was kept.");return;}
         try{ctx.drawImage(v,0,0,canvas.width,canvas.height);}catch{stop("Video frames became unavailable.");return;}
         frame=requestAnimationFrame(loop);
@@ -591,7 +710,13 @@ q("capture").onclick=async()=>{
     const {seconds,limit}=selection();
     q("results").dataset.replaying="no";q("cancel").hidden=false;syncUI();
     const clip=await record(v,seconds,live,controller.signal,
-      (done,total)=>say(`Capturing ${done}/${total}s · Keep this tab visible.`),limit);
+      (done,total,start)=>{
+        if(!state.recording){
+          state.recording={start,end:Math.min(start+seconds,limit?.end??Infinity)};
+          refreshTimeline();
+        }
+        say(`Capturing ${done}/${total}s · Keep this tab visible.`);
+      },limit).finally(()=>{state.recording=null;});
     if(controller.signal.aborted||!stillOriginal(state))return;
     if(core.overlaps(ranges,clip.offset,clip.offset+clip.duration))
       throw Error("Capture overlapped an earlier segment. Nothing was sent; your captions are kept.");
@@ -655,7 +780,8 @@ chrome.runtime.onMessage.addListener((message,sender)=>{
   showPhase(job,message.stage);
 });
 function startTranslation(state){
-  const job={state,id:++requestSequence,sequence:0,started:performance.now()};
+  const job={state,id:++requestSequence,sequence:0,started:performance.now(),
+    offset:prepared.offset,duration:prepared.duration};
   sending=job;
   say("");lock(true);
   q("job-source").textContent=q("clip-info").textContent;

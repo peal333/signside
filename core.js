@@ -75,7 +75,27 @@ function nextGap(timeline,seekable){
   }
   return null;
 }
+// HTMLMediaElement.seekable can contain disjoint windows. A pointer goes
+// to the nearest edge. Arrow keys must be able to cross a hole in either direction.
+function seekTarget(windows,duration,time,direction=0){
+  if(!Number.isFinite(time)||!Number.isFinite(duration)||duration<=0)return null;
+  let previous=null;
+  for(let i=0;i<windows?.length;i++){
+    const a=windows.start(i),b=windows.end(i);
+    if(!Number.isFinite(a)||!Number.isFinite(b))continue;
+    const start=Math.max(0,a),end=Math.min(b,duration);
+    if(end<=start)continue;
+    if(time<start){
+      if(previous===null||direction>0)return start;
+      if(direction<0)return previous;
+      return time-previous<=start-time?previous:start;
+    }
+    if(time<=end)return time;
+    previous=end;
+  }
+  return previous;
+}
 // Developer-only switch. Release builds keep sample output inaccessible.
 const debugOffline=false;
-root.SignSideCore={debugOffline,cues,fixture,srt,timestamp,overlaps,editedText,capturePresets,maxDuration,maxClipBytes,durationSeconds,minCapture,clock,span,draftTimeline,nextGap};
+root.SignSideCore={debugOffline,cues,fixture,srt,timestamp,overlaps,editedText,capturePresets,maxDuration,maxClipBytes,durationSeconds,minCapture,clock,span,draftTimeline,nextGap,seekTarget};
 })(globalThis);

@@ -19,6 +19,7 @@ function fixture({draft=null,mode="live",href="https://site.test/a",duration=55,
     play(){this.paused=false;return Promise.resolve();},pause(){this.paused=true;this.dispatchEvent(new Event("pause"));},contains(){return false;},
     addTextTrack(){const t={cues:[],addCue(c){this.cues.push(c)},removeCue(c){this.cues=this.cues.filter(x=>x!==c)}};tracks.push(t);return t;}
   });
+  player.seekable={length:1,start:()=>0,end:()=>player.duration};
   const node=id=>{if(!nodes.has(id))nodes.set(id,element(id));return nodes.get(id);};
   const ctx={drawImage(){},getImageData(){}};
   let stopped=0;
@@ -717,4 +718,144 @@ test("closing the panel keeps a pending job and its first failure visible on ret
   assert.match(q("status").textContent,/may still complete and use quota/);
   assert.equal(f.timers.size,0);assert.equal(q("capture").disabled,false);
   assert.equal(f.calls.filter(m=>m.type==="recognize").length,1);
+});
+
+function slider(f){
+  const input=f.node("seek");
+  let captured;
+  input.focus=()=>{};
+  input.getBoundingClientRect=()=>({left:10,width:100});
+  input.setPointerCapture=id=>{captured=id;};
+  input.hasPointerCapture=id=>captured===id;
+  input.releasePointerCapture=()=>{captured=null;};
+  const pointer=(name,pct,id=1)=>input["onpointer"+name]({button:0,pointerId:id,clientX:10+pct,preventDefault(){}});
+  const key=(key,shiftKey=false)=>input.onkeydown({key,shiftKey,preventDefault(){}});
+  return {input,pointer,key};
+}
+test("drag previews one target, preserves playback and reads the actual asynchronous landing",async()=>{
+  const f=fixture({duration:60});await f.tick();
+  const {pointer,input}=slider(f),v=f.player;
+  v.paused=false;
+  let position=12,writes=[];
+  Object.defineProperty(v,"currentTime",{get(){return position;},set(t){writes.push(t);this.seeking=true;this.dispatchEvent(new Event("seeking"));}});
+  pointer("down",30);pointer("move",75);
+  position=13;v.dispatchEvent(new Event("timeupdate"));
+  assert.equal(f.node("playback-state").textContent,"Seek to 0:45");
+  assert.equal(f.node("elapsed").textContent,"0:13");
+  assert.deepEqual(writes,[]);
+  pointer("up",75,2);assert.deepEqual(writes,[]);
+  pointer("up",75);assert.deepEqual(writes,[45]);
+  assert.equal(f.node("capture").disabled,true);
+  assert.equal(f.node("seek-target").hidden,true);
+  assert.equal(input.value,"13");
+  position=44.5;v.seeking=false;v.dispatchEvent(new Event("seeked"));
+  assert.equal(input.value,"44.5");
+  assert.equal(f.node("elapsed").textContent,"0:44");assert.equal(v.paused,false);
+  assert.equal(f.stopped(),0);assert.equal(f.calls.length,0);
+});
+test("keyboard, native input and pointer use current seekable windows and stay inert without them",async()=>{
+  const f=fixture({duration:60});await f.tick();
+  const {input,key,pointer}=slider(f),v=f.player;
+  v.seekable={length:2,start:i=>[2,19][i],end:i=>[12,51][i]};
+  v.dispatchEvent(new Event("progress"));key("ArrowRight");assert.equal(v.currentTime,19);
+  key("ArrowLeft");assert.equal(v.currentTime,12);
+  key("Home");assert.equal(v.currentTime,2);
+  key("ArrowUp",true);assert.equal(v.currentTime,7);
+  key("End");assert.equal(v.currentTime,51);
+  key("PageDown");assert.equal(v.currentTime,41);
+  input.value="14";input.oninput();assert.equal(v.currentTime,12);
+  pointer("down",78);v.seekable={length:1,start:()=>5,end:()=>36};
+  pointer("up",90);assert.equal(v.currentTime,36);
+  v.seekable={length:0};v.dispatchEvent(new Event("progress"));assert.equal(input.disabled,true);
+  pointer("down",0);pointer("up",0);key("Home");input.value=0;input.oninput();
+  assert.equal(v.currentTime,36);
+  v.seekable={length:1,start:()=>0,end:()=>60};
+  for(const d of [Infinity,NaN,0]){
+    v.duration=d;v.dispatchEvent(new Event("durationchange"));
+    assert.equal(input.disabled,true);assert.equal(f.node("timeline").hidden,true);
+    key("Home");assert.equal(v.currentTime,36);
+  }
+  v.duration=60;v.dispatchEvent(new Event("loadedmetadata"));await f.tick();
+  assert.equal(input.disabled,false);key("Home");assert.equal(v.currentTime,0);
+  assert.equal(v.paused,true);assert.equal(f.calls.length,0);
+});
+test("drag cancellation, metadata changes and replaced sources cannot seek a stale video",async()=>{
+  const f=fixture({duration:60});await f.tick();
+  const {pointer,input,key}=slider(f),v=f.player;
+  for(const cancel of [()=>input.onpointercancel(),()=>input.onlostpointercapture(),()=>input.onblur(),()=>key("Escape"),
+    ()=>{v.duration=50;v.dispatchEvent(new Event("durationchange"));},
+    ()=>{v.currentSrc="other";v.dispatchEvent(new Event("emptied"));}]){
+    pointer("down",33);cancel();pointer("up",44);await f.tick();
+    assert.equal(v.currentTime,12);assert.equal(f.node("seek-target").hidden,true);
+  }
+  assert.equal(f.calls.length,0);
+});
+test("a manual seek even to the same point clears a latched gap, leaves saved green ranges intact and never sends",async()=>{
+  const f=fixture({duration:20,draft:savedRanges([{start:0,end:5},{start:7,end:14}])});await f.tick();
+  const {pointer}=slider(f),q=f.node;
+  assert.equal(q("segments").children.length,2);assert.equal(q("pending-range").hidden,true);
+  q("jump").onclick();assert.equal(f.player.currentTime,5);
+  assert.equal(q("status").dataset.tone,"jump");
+  pointer("down",25);pointer("up",25);
+  assert.equal(f.player.currentTime,5);assert.equal(q("status").textContent,"");
+  assert.equal(q("segments").children.length,2);
+  await q("capture").onclick();
+  assert.match(q("status").textContent,/overlaps/);
+  assert.equal(f.calls.length,0);assert.equal(f.stopped(),0);
+  assert.equal(f.draftCalls.length,1);
+});
+test("orange follows recorded time, locks seek, survives private preview and clears on cancel or discard",async()=>{
+  const f=fixture({duration:60}),q=f.node,{key,pointer,input}=slider(f);
+  const {work}=await f.capture(false);
+  const orange=q("pending-range");
+  assert.equal(input.disabled,true);assert.equal(q("clip-state").textContent,"Recording");
+  assert.equal(orange.style.left,"20%");assert.equal(orange.style.width,"0%");
+  f.player.currentTime=15;f.player.dispatchEvent(new Event("timeupdate"));
+  assert.equal(orange.style.width,"5%");
+  key("Home");pointer("down",90);pointer("up",90);
+  assert.equal(f.player.currentTime,15);assert.equal(q("segments").children.length,0);
+  q("cancel").onclick();await work;
+  assert.equal(orange.hidden,true);assert.equal(input.disabled,false);
+  await f.capture();assert.equal(q("player").hidden,false);
+  assert.equal(q("clip-state").textContent,"Not sent");assert.equal(input.disabled,true);
+  assert.equal(orange.style.left,"25%");assert.equal(orange.style.width,"10%");
+  f.player.currentTime=35;f.player.dispatchEvent(new Event("timeupdate"));
+  key("End");assert.equal(f.player.currentTime,35);
+  assert.equal(orange.style.left,"25%");assert.equal(orange.style.width,"10%");
+  assert.equal(f.calls.some(m=>m.type==="recognize"),false);
+  q("discard").onclick();assert.equal(orange.hidden,true);assert.equal(input.disabled,false);
+});
+test("processing holds the actual clip, switches to green only on usable cues, and clears on every terminal path",async()=>{
+  const f=fixture({duration:60}),q=f.node,{key,input}=slider(f);
+  const orange=q("pending-range"),green=q("segments");
+  for(const [i,response] of [
+    {ok:true,segments:[{start:2,end:3,text:"Keep me"}]},
+    {ok:true,segments:[]},
+    {ok:false,error:"The translation is still pending and may use quota."},
+    {ok:false,error:"Translation failed."}
+  ].entries()){
+    await f.capture();
+    const start=orange.style.left;
+    const done=q("send").onclick({isTrusted:true});
+    assert.equal(q("clip-state").textContent,"Processing");
+    assert.equal(orange.hidden,false);
+    assert.equal(q("player").hidden,false);
+    await f.tick();
+    const {requestId}=f.calls.filter(m=>m.type==="recognize").at(-1);
+    f.progress({requestId,stage:"in_progress",sequence:1});
+    assert.equal(orange.style.left,start);assert.equal(orange.style.width,"10%");
+    assert.equal(input.disabled,true);key("Home");assert.equal(f.player.currentTime,18+i*6);
+    assert.equal(green.children.length,i?1:0);
+    f.finish(response);await done;
+    assert.equal(orange.hidden,true);assert.equal(input.disabled,false);
+    assert.equal(green.children.length,1);
+    assert.equal(green.children[0].style.left,"20%");assert.equal(green.children[0].style.width,"10%");
+    assert.equal(q("progress-label").textContent,"Drafts for 6s of 1m");
+  }
+  await f.capture();
+  const done=q("send").onclick({isTrusted:true});await f.tick();
+  f.player.currentSrc="different";f.player.dispatchEvent(new Event("emptied"));
+  assert.equal(orange.hidden,true);assert.equal(q("timeline").hidden,true);
+  f.finish({ok:true,segments:[{start:0,end:1,text:"Late"}]});await done;
+  assert.equal(green.children.length,0);assert.equal(orange.hidden,true);
 });
