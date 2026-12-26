@@ -12,7 +12,7 @@ h2 {font-size:22px;margin:0;letter-spacing:-.04em} .brand{display:flex;align-ite
 .cue-editor label {font-size:12px;color:#c1d8d5;margin-bottom:4px}
 .cue-editor textarea {width:100%;min-height:54px;resize:vertical;background:#173138;color:inherit;border:1px solid #52757b;border-radius:8px;padding:8px;line-height:1.35}
 .cue-editor button {min-height:30px;margin-top:4px;font-size:13px}
-#summary {margin:8px 0;font-weight:600} #editors {padding-right:4px} header{position:sticky;top:-16px;background:#102228;margin:-16px -16px 0;padding:16px 16px 8px;z-index:1} #panel:has(#results:not([hidden])) #intro,#panel:has(#results:not([hidden])) #restore-row{display:none} #results .row{margin-top:7px} #status{margin:7px 0} #storage-status{margin:6px 0} #panel{scrollbar-gutter:stable}
+#summary {margin:8px 0;font-weight:600} #editors {padding-right:4px} header{position:sticky;top:-16px;background:#102228;margin:-16px -16px 0;padding:16px 16px 8px;z-index:1} #panel:has(#results:not([hidden])) #intro,#panel:has(#results:not([hidden])) #restore-row{display:none} #results .row{margin-top:7px} #status{margin:7px 0} #storage-status{margin:6px 0} #panel{scrollbar-gutter:stable;scroll-padding-top:84px}
 </style><div id="panel" aria-label="SignSide caption controls">
 <header><div class="brand"><svg class="brandmark" viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="11" fill="#a3eddc"/><path d="M10 11h20v15H19l-6 4v-4h-3z" fill="#102228"/><path d="M14 16h12m-12 5h9" stroke="#a3eddc" stroke-width="2.5" stroke-linecap="round"/></svg><div><h2>SignSide</h2><span class="eyebrow">ASL → English</span></div></div><button id="close" type="button" aria-label="Close SignSide" title="Close SignSide">×</button></header>
 <p class="dim" id="intro">Turn a segment of an ASL video into editable English captions. Powered by Sign-Speak IRIS 5.</p>
@@ -392,8 +392,8 @@ q("capture").onclick=async()=>{
     if(controller.signal.aborted||!stillOriginal(state))return;
     if(core.overlaps(ranges,clip.offset,clip.offset+clip.duration))
       throw Error("Capture overlapped an earlier segment. Nothing was sent; your captions are kept.");
-    if(live){prepared=clip;url=URL.createObjectURL(clip.blob);q("preview").src=url;q("review").hidden=false;say("Nothing has been sent. Review the temporary clip before choosing Send.");}
-    else {const {blob,...meta}=clip;add(meta,core.fixture(meta.offset,meta.duration),true);await persistDraft(state);}
+    if(live){prepared=clip;url=URL.createObjectURL(clip.blob);q("preview").src=url;q("review").hidden=false;say("Nothing has been sent. Review the temporary clip before choosing Send.");q("review").scrollIntoView?.({block:"nearest",inline:"nearest",behavior:"smooth"});}
+    else {const {blob,...meta}=clip;add(meta,core.fixture(meta.offset,meta.duration),true);q("results").scrollIntoView?.({block:"nearest",inline:"nearest",behavior:"smooth"});await persistDraft(state);}
   }catch(e){say(e.message||"Capture could not start.")}
   finally{captureAbort=null;q("cancel").hidden=true;lock(false)}
 };
@@ -431,7 +431,7 @@ q("send").onclick=async event=>{
     data=null;
     const result=await pending;
     if(!stillOriginal(state))return;
-    add(meta,core.cues(result,meta.offset,meta.duration),false);await persistDraft(state);
+    add(meta,core.cues(result,meta.offset,meta.duration),false);q("results").scrollIntoView?.({block:"nearest",inline:"nearest",behavior:"smooth"});await persistDraft(state);
   }catch(e){if(stillOriginal(state))say(e.message||"Sign-Speak request failed.");}finally{sending=false;lock(false)}
 };
 q("caption-position").onchange=()=>{if(track)for(const cue of Array.from(track.cues??[]))positionCue(cue);syncCaptionDisplay();};
