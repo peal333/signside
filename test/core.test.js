@@ -65,3 +65,30 @@ test("validate allowed capture presets and bound custom duration",()=>{
   assert.throws(()=>c.durationSeconds("6",""),/supported capture duration/);
   assert.equal(c.maxClipBytes,20000000);
 });
+
+test("clock and draft duration labels handle hours and unavailable times",()=>{
+  assert.equal(c.clock(32.99),"0:32");assert.equal(c.clock(165),"2:45");
+  assert.equal(c.clock(3601.22),"1:00:01");assert.equal(c.clock(0),"0:00");
+  assert.equal(c.clock(NaN),"–:––");assert.equal(c.span(165),"2m 45s");
+  assert.equal(c.span(.9),"<1s");assert.equal(c.span(7200),"2h");
+});
+test("draft timeline is a clipped union, never a sum of phrases or overlaps",()=>{
+  const ranges=[{start:20,end:60},{start:8,end:15},{start:-2,end:4},{start:12,end:18},{start:8,end:9}];
+  const t=c.draftTimeline(ranges,30);
+  assert.equal(t.covered,24);
+  assert.deepEqual(t.segments,[{start:0,end:4},{start:8,end:18},{start:20,end:30}]);
+  assert.deepEqual(t.gaps,[{start:4,end:8},{start:18,end:20}]);
+  assert.deepEqual(c.nextGap(t),{start:4,end:8});
+  assert.equal(ranges[0].end,60);
+  for(const duration of [NaN,Infinity,0,-1,undefined])assert.equal(c.draftTimeline(ranges,duration),null);
+});
+test("earliest usable gap respects tiny holes, seekable windows and the final two seconds",()=>{
+  const t=c.draftTimeline([{start:1.999,end:9},{start:11,end:14},{start:18,end:20}],21.5);
+  assert.deepEqual(c.nextGap(t),{start:9,end:11});
+  const buffered={length:2,start:i=>[10,15][i],end:i=>[11,17.5][i]};
+  assert.deepEqual(c.nextGap(t,buffered),{start:15,end:17.5});
+  assert.equal(c.nextGap(t,{length:0}),null);
+  assert.equal(c.nextGap(c.draftTimeline([{start:0,end:5}],6.999)),null);
+  assert.deepEqual(c.nextGap(c.draftTimeline([{start:0,end:5}],7)),{start:5,end:7});
+  assert.deepEqual(c.nextGap(c.draftTimeline([],90)),{start:0,end:90});
+});

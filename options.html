@@ -1,21 +1,84 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>SignSide · API settings</title>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SignSide · API settings</title>
 <style>
-:root{color-scheme:dark;font:16px/1.55 system-ui,sans-serif;background:#0c181d;color:#effaf7}*{box-sizing:border-box}body{margin:0;padding:32px 18px}main{max-width:620px;margin:40px auto}.brand{display:flex;align-items:center;gap:14px;margin-bottom:24px}.brand img{width:52px;height:52px}h1{font-size:32px;letter-spacing:-.04em;margin:0;line-height:1.1}.eyebrow{color:#a3eddc;font-size:12px;text-transform:uppercase;letter-spacing:.12em;font-weight:750}.card{background:#102228;border:1px solid #52757b;border-radius:16px;padding:26px;box-shadow:0 16px 50px #0015}h2{margin:0 0 6px;font-size:22px;letter-spacing:-.02em}p{margin:8px 0 20px;color:#c1d8d5}label{font-weight:650;display:block}input[type=password]{font:inherit;display:block;width:100%;margin:7px 0 12px;padding:11px 13px;background:#173138;border:1px solid #52757b;color:inherit;border-radius:9px}input[type=checkbox]{accent-color:#a3eddc;margin-right:8px}small{display:block;color:#c1d8d5;margin:7px 0 18px}button{font:inherit;color:#effaf7;background:#173138;border:1px solid #52757b;border-radius:8px;padding:9px 14px;cursor:pointer}button.primary{font-weight:750;background:#a3eddc;color:#102228;border-color:#a3eddc}button:hover{border-color:#a3eddc}button:focus-visible,input:focus-visible,a:focus-visible{outline:2px solid #ffcf8b;outline-offset:3px}.actions{display:flex;flex-wrap:wrap;gap:10px}.status{border:1px solid #52757b;border-radius:9px;background:#0d1d22;padding:10px 12px;margin:16px 0 0;color:#a3eddc;font-size:14px}.privacy{font-size:14px;margin-top:20px}a{color:#a3eddc}footer{font-size:13px;color:#c1d8d5;margin:22px 0} [hidden]{display:none!important}
+  :root {
+    color-scheme:dark;--mint:#a3eddc;--white:#f3fbf9;--muted:#b4cacc;--line:#30484d;
+    font:15px/1.52 system-ui,sans-serif;background:#0b1b20;color:var(--white);
+  }
+  * {box-sizing:border-box}
+  [hidden] {display:none!important}
+  body {margin:0;font:inherit;padding:clamp(22px,6vh,72px) 16px 30px;
+    background:radial-gradient(ellipse at 50% 0,#13342f 0,transparent 65%)}
+  main {max-width:562px;margin:0 auto;overflow-wrap:anywhere}
+  .brand {display:flex;align-items:center;gap:12px;margin-bottom:21px}
+  .brand img {width:45px;height:45px}
+  .brand span {display:block;color:var(--muted);font-size:13px}
+  h1,h2,p {margin:0}
+  h1 {font-size:26px;line-height:1.1;letter-spacing:-.045em}
+  h2 {font-size:22px;line-height:1.2;letter-spacing:-.03em;margin-bottom:8px}
+  p {color:var(--muted)}
+  .card {background:#11252b;border:1px solid #436066;border-radius:18px;
+    box-shadow:0 16px 48px #03131559,0 3px 10px #00191c42;padding:clamp(17px,4vw,28px)}
+  label {display:block;font-weight:620;margin-top:21px}
+  input[type=password] {display:block;width:100%;font:inherit;color:inherit;
+    background:#0b1b20;border:1px solid #607f84;border-radius:9px;padding:11px 13px;margin-top:7px}
+  input::placeholder {color:#9ab7b9}
+  .remember {display:flex;align-items:center;gap:9px;cursor:pointer}
+  input[type=checkbox] {margin:0;width:17px;height:17px;flex:none;accent-color:var(--mint);cursor:pointer}
+  small {display:block;font-size:13px;margin-top:6px;color:var(--muted)}
+  #storage-help {margin-left:26px}
+  a {color:var(--mint);text-underline-offset:3px}
+  .actions {display:flex;align-items:center;gap:10px;flex-wrap:wrap;
+    border-top:1px solid var(--line);padding-top:20px;margin-top:22px}
+  button {font:inherit;font-weight:620;color:inherit;border:1px solid transparent;
+    cursor:pointer;border-radius:9px;padding:9px 15px;min-height:42px;background:transparent}
+  #save {color:#062924;background:var(--mint);font-weight:710}
+  #save:hover {background:#c1f7eb}
+  #clear {margin-left:auto;color:#ffc5b1}
+  #clear:hover {background:#352b29;border-color:#94604d}
+  :focus-visible {outline:2px solid #ffd39e;outline-offset:3px}
+  #status {font-size:14px;color:var(--mint);margin-top:14px}
+  .privacy {display:flex;align-items:flex-start;gap:10px;font-size:14px;margin:21px 3px 14px}
+  .privacy svg {flex:none;color:var(--mint);margin-top:2px}
+  .privacy strong {color:var(--white);font-weight:630}
+  footer {font-size:13px;color:var(--muted);margin-left:31px}
+  #debug-note {color:#ffd39e}
+  @media(max-width:365px) {.actions button {width:100%;margin:0}}
 </style>
 </head>
-<body><main>
-<header class="brand"><img src="icons/signside-128.png" alt=""><div><h1>SignSide</h1><span class="eyebrow">ASL → English captions</span></div></header>
-<section class="card" aria-labelledby="api-heading">
-<h2 id="api-heading">Connect Sign-Speak</h2>
-<p>Use your own Sign-Speak publishable API key to translate authorized clips with IRIS 5. A confirmed translation can use credits.</p>
-<label for="key">Publishable API key</label><input type="password" id="key" placeholder="s8k_pk_…" autocomplete="off" spellcheck="false" aria-describedby="key-help"><small id="key-help">Use a capped publishable key, not a secret or admin key. Leave blank to keep an existing key. <a href="https://docs.sign-speak.com/authentication.md" target="_blank" rel="noopener noreferrer">Key types</a></small>
-<label><input type="checkbox" id="remember" checked>Remember key on this device</label><small>Remembered keys stay in this Chrome profile, restricted to trusted extension contexts (not synced or encrypted by SignSide). Uncheck and save for session-only storage.</small>
-<div class="actions"><button id="save" class="primary">Save settings</button><button id="clear">Forget key</button></div>
-<p id="status" class="status" role="status">Checking…</p>
-</section>
-<p class="privacy">SignSide captures only the selected video frames, without audio. Nothing is sent until you review and confirm the clip. Captions for supported video IDs are saved locally and can be replayed or exported without another translation.</p>
-<footer>Back to your video? Click the SignSide toolbar icon to open the caption controls.<span id="debug-note" hidden> · Debug build: offline sample captions are enabled.</span></footer>
-</main><script src="core.js"></script><script src="options.js"></script></body></html>
+<body>
+<main>
+  <header class="brand">
+    <img src="icons/signside-128.png" alt="">
+    <div><h1>SignSide</h1><span>ASL → English captions</span></div>
+  </header>
+  <section class="card" aria-labelledby="api-heading">
+    <h2 id="api-heading">Connect Sign-Speak</h2>
+    <p>Use your own API key to create English drafts with IRIS 5. Sending a clip for translation can use credits.</p>
+    <label for="key">Publishable API key</label>
+    <input type="password" id="key" placeholder="s8k_pk_…" autocomplete="off" spellcheck="false" aria-describedby="key-help">
+    <small id="key-help">Use a capped publishable key. Never enter a secret or admin key. Leave this field blank to keep your current key. <a href="https://docs.sign-speak.com/authentication.md" target="_blank" rel="noopener noreferrer">Check key types</a></small>
+    <label class="remember"><input type="checkbox" id="remember" checked aria-describedby="storage-help">Remember key on this device</label>
+    <small id="storage-help">Only trusted extension contexts can access the key in this Chrome profile. SignSide does not sync or encrypt it. Uncheck and save to keep the key for this session only.</small>
+    <div class="actions">
+      <button id="save" type="button">Save settings</button>
+      <button id="clear" type="button">Forget key</button>
+    </div>
+    <p id="status" role="status" aria-atomic="true">Checking key settings…</p>
+  </section>
+  <div class="privacy">
+    <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+      <rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 1 1 8 0v3m-4 4v3"/>
+    </svg>
+    <p><strong>Preview before sending.</strong> SignSide captures video without audio. Only send clips you have permission to share. Sign-Speak receives the clip when you choose Send. Supported videos keep a local caption draft you can replay or export without using credits.</p>
+  </div>
+  <footer>Return to your video and click the SignSide toolbar icon to open the panel.<span id="debug-note" hidden> Offline samples are enabled in this debug build.</span></footer>
+</main>
+<script src="core.js"></script>
+<script src="options.js"></script>
+</body>
+</html>

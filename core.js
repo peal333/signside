@@ -1,10 +1,10 @@
 (function(root){
 "use strict";
-const capturePresets=[5,10,15,30,60],maxDuration=120,maxClipBytes=20000000;
+const capturePresets=[5,10,15,30,60],minCapture=2,maxDuration=120,maxClipBytes=20000000;
 function durationSeconds(preset,custom){
   const n=Number(preset==="custom"?custom:preset);
   if(preset==="custom"){
-    if(!Number.isInteger(n)||n<2||n>maxDuration)throw Error("Enter a whole-number duration from 2 to "+maxDuration+" seconds.");
+    if(!Number.isInteger(n)||n<minCapture||n>maxDuration)throw Error("Enter a whole-number duration from 2 to "+maxDuration+" seconds.");
   }else if(!capturePresets.includes(n))throw Error("Choose a supported capture duration.");
   return n;
 }
@@ -32,7 +32,50 @@ function editedText(text,demo){
   if(demo){t=t.replace(/^\[Demo\]\s*/,"").trim();return t?"[Demo] "+t.slice(0,593):"";}
   return t.slice(0,600);
 }
+
+function clock(seconds){
+  if(!Number.isFinite(seconds)||seconds<0)return "–:––";
+  const s=Math.floor(seconds),h=Math.floor(s/3600);
+  const pad=n=>String(n).padStart(2,"0");
+  return (h?h+":"+pad(Math.floor(s/60)%60):Math.floor(s/60))+":"+pad(s%60);
+}
+function span(seconds){
+  if(seconds>0&&seconds<1)return "<1s";
+  const tenths=Math.floor(seconds*10),h=Math.floor(tenths/36000),m=Math.floor(tenths/600)%60,s=tenths%600/10;
+  return [h&&h+"h",m&&m+"m",(s||!tenths)&&s+"s"].filter(Boolean).join(" ");
+}
+// Only successful captures have ranges. Cue timings can cover much less of a clip.
+function draftTimeline(ranges,duration){
+  if(!Number.isFinite(duration)||duration<=0)return null;
+  const segments=[],gaps=[];
+  let cursor=0,covered=0;
+  for(const r of [...ranges].sort((a,b)=>a.start-b.start)){
+    const start=Math.max(0,r.start),end=Math.min(duration,r.end);
+    if(!Number.isFinite(start)||!Number.isFinite(end)||end<=start||end<=cursor)continue;
+    if(start>cursor)gaps.push({start:cursor,end:start});
+    if(start<=cursor&&segments.length)segments.at(-1).end=end;
+    else segments.push({start,end});
+    covered+=end-Math.max(cursor,start);
+    cursor=end;
+  }
+  if(cursor<duration)gaps.push({start:cursor,end:duration});
+  return {duration,segments,covered,gaps};
+}
+// A seekable window can exclude the beginning of a gap. Never offer a jump
+// into a window with less than two seconds of uncaptured media remaining.
+function nextGap(timeline,seekable){
+  if(!timeline)return null;
+  for(const gap of timeline.gaps){
+    if(gap.end-gap.start<minCapture)continue;
+    if(!seekable)return gap;
+    for(let i=0;i<seekable.length;i++){
+      const start=Math.max(gap.start,seekable.start(i)),end=Math.min(gap.end,seekable.end(i));
+      if(end-start>=minCapture)return {start,end};
+    }
+  }
+  return null;
+}
 // Developer-only switch. Release builds keep sample output inaccessible.
 const debugOffline=false;
-root.SignSideCore={debugOffline,cues,fixture,srt,timestamp,overlaps,editedText,capturePresets,maxDuration,maxClipBytes,durationSeconds};
+root.SignSideCore={debugOffline,cues,fixture,srt,timestamp,overlaps,editedText,capturePresets,maxDuration,maxClipBytes,durationSeconds,minCapture,clock,span,draftTimeline,nextGap};
 })(globalThis);

@@ -2,7 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import vm from "node:vm";
-const source=readFileSync(new URL("../content.js",import.meta.url),"utf8");
+const panel=readFileSync(new URL("../panel.js",import.meta.url),"utf8");
+const source=panel+"\n"+readFileSync(new URL("../content.js",import.meta.url),"utf8");
 const core=readFileSync(new URL("../core.js",import.meta.url),"utf8");
 function fixture({draft=null,mode="live",href="https://site.test/a",duration=55,debug=true,keyAvailable=true}={}){
   const nodes=new Map(),frames=new Map(),calls=[],draftCalls=[],tracks=[],observers=[];
@@ -440,4 +441,158 @@ test("release build has explicit no-upload preview and live captions only",async
   assert(!f.calls.some(m=>m.type==="recognize"));
   const work=f.node("send").onclick({isTrusted:true});await f.tick();f.finish({ok:true,segments:[{start:1,end:4,text:"Actual caption"}]});await work;
   assert.equal(f.node("export").textContent,"Export SRT");assert.equal(f.tracks[0].cues[0].text,"Actual caption");
+});
+
+function savedRanges(ranges){
+  const cues=ranges.map(({start,end},i)=>({start:start+.25,end:end-.5,text:"Sample "+i}));
+  return m=>{
+    assert.equal(m.type,"draft-load","opening and seeking must never write to a draft");
+    return {ok:true,supported:true,revision:"test",draft:{ranges,cues}};
+  };
+}
+
+test("player events update the clock and playhead without inventing a duration",async()=>{
+  const f=fixture({duration:NaN});await f.tick();
+  assert.equal(f.node("elapsed").textContent,"0:12");
+  assert.equal(f.node("timeline").hidden,true);assert.equal(f.node("total").hidden,true);
+  assert.equal(f.node("progress-label").textContent,"");assert.equal(f.node("capture").disabled,true);
+  assert.equal(f.draftCalls.length,0);
+  f.player.currentTime=32.7;f.player.duration=Infinity;f.player.dispatchEvent(new Event("durationchange"));
+  assert.equal(f.node("elapsed").textContent,"0:32");
+  assert.equal(f.node("timeline").hidden,true);assert.equal(f.node("jump").disabled,true);
+  assert.match(f.node("playback-state").textContent,/Live/);
+  assert.equal(f.draftCalls.length,0);
+  f.player.duration=165;f.player.dispatchEvent(new Event("loadedmetadata"));await f.tick();
+  assert.equal(f.node("total").textContent,"/ 2:45");assert.equal(f.node("timeline").hidden,false);
+  assert.equal(f.node("capture").disabled,false);assert.equal(f.draftCalls.length,1);
+  f.player.currentTime=82.5;f.player.paused=false;f.player.dispatchEvent(new Event("play"));
+  assert.equal(f.node("playback-state").textContent,"Playing");assert.equal(f.node("playhead").style.left,"50%");
+  f.player.currentTime=165;f.player.dispatchEvent(new Event("timeupdate"));
+  assert.equal(f.node("playhead").style.left,"100%");assert.equal(f.node("elapsed").textContent,"2:45");
+  f.player.pause();assert.equal(f.node("playback-state").textContent,"Paused");
+});
+test("a new duration supersedes a pending lookup and restores only the new video length",async()=>{
+  let answer;
+  const f=fixture({draft:m=>m.duration===55?new Promise(r=>{answer=r;}):savedRanges([{start:5,end:35}])(m)});
+  f.player.duration=165;f.player.dispatchEvent(new Event("durationchange"));
+  answer({ok:true,supported:true,draft:{ranges:[{start:0,end:5}],cues:[{start:0,end:4,text:"stale"}]}});
+  await f.tick();
+  assert.deepEqual(f.draftCalls.map(m=>m.duration),[55,165]);
+  assert.equal(f.node("progress-label").textContent,"Drafts for 30s of 2m 45s");
+  assert.deepEqual(f.tracks[0].cues.map(c=>c.text),["Sample 0"]);
+  assert.equal(f.node("draft-panel").hidden,false);
+  f.player.duration=Infinity;f.player.dispatchEvent(new Event("durationchange"));
+  assert.equal(f.node("timeline").hidden,true);assert.equal(f.node("jump").hidden,true);
+  f.player.duration=165;f.player.dispatchEvent(new Event("durationchange"));
+  assert.equal(f.node("progress-label").textContent,"Drafts for 30s of 2m 45s");
+  assert.equal(f.tracks[0].cues.length,1);
+});
+test("only successful captures count, independently of returned cue lengths and preview state",async()=>{
+  const f=fixture({duration:60});await f.capture();
+  assert.equal(f.node("progress-label").textContent,"Drafts for 0s of 1m");
+  assert.equal(f.node("segments").children.length,0);
+  const pending=f.node("send").onclick({isTrusted:true});await f.tick();
+  assert.equal(f.node("segments").children.length,0);
+  f.finish({ok:true,segments:[{start:4,end:4.25,text:"short phrase"}]});await pending;
+  assert.equal(f.node("progress-label").textContent,"Drafts for 6s of 1m");
+  const segment=f.node("segments").children[0];assert.equal(segment.style.left,"20%");assert.equal(segment.style.width,"10%");
+  await f.capture();f.node("jump").onclick();assert.equal(f.player.currentTime,24);
+  f.node("discard").onclick();assert.equal(f.node("segments").children.length,1);
+  await f.capture();const next=f.node("send").onclick({isTrusted:true});await f.tick();
+  f.finish({ok:true,segments:[]});await next;
+  assert.equal(f.node("progress-label").textContent,"Drafts for 6s of 1m");
+  await f.node("clear").onclick();assert.equal(f.node("segments").children.length,0);
+  assert.equal(f.node("total").textContent,"/ 1:00");
+});
+test("jump pauses replay at the earliest usable saved gap and never captures, edits, saves or sends",async()=>{
+  const ranges=[{start:0,end:7.125},{start:8,end:13},{start:16,end:21},{start:44,end:53.9}];
+  const f=fixture({draft:savedRanges(ranges),debug:false,keyAvailable:false});await f.tick();
+  assert.equal(f.node("segments").children.length,4);
+  const before={drafts:f.draftCalls.length,calls:f.calls.length,text:f.tracks[0].cues.map(c=>c.text)};
+  await f.node("replay").onclick();f.player.currentTime=38;
+  f.node("jump").onclick();await f.tick();
+  assert.equal(f.player.currentTime,13);assert.equal(f.player.paused,true);
+  assert.equal(f.node("results").dataset.replaying,"no");
+  assert.equal(f.node("elapsed").textContent,"0:13");assert.equal(f.node("capture-panel").hidden,false);
+  assert.equal(f.node("capture").disabled,true);assert.equal(f.node("review").hidden,true);
+  assert.equal(f.stopped(),0);assert.equal(f.draftCalls.length,before.drafts);
+  assert.equal(f.calls.length,before.calls);assert.deepEqual(f.tracks[0].cues.map(c=>c.text),before.text);
+});
+test("asynchronous seek uses actual time, rejects overlaps and rechecks the duration",async()=>{
+  const f=fixture({draft:savedRanges([{start:0,end:10},{start:14,end:28}])});
+  await f.tick();let position=45;
+  Object.defineProperty(f.player,"currentTime",{get(){return position;},set(t){this.seeking=true;this.dispatchEvent(new Event("seeking"));}});
+  const finishAt=time=>{position=time;f.player.seeking=false;f.player.dispatchEvent(new Event("seeked"));};
+  f.node("jump").onclick();assert.equal(f.node("capture").disabled,true);
+  finishAt(9.98);
+  assert.equal(f.node("elapsed").textContent,"0:09");assert.equal(f.node("status").dataset.tone,"error");
+  await f.node("capture").onclick();assert.match(f.node("status").textContent,/overlaps/);
+  f.node("jump").onclick();finishAt(10.5);assert.match(f.node("gap-note").textContent,/3\.5s/);
+  f.node("jump").onclick();f.player.duration=11;f.player.dispatchEvent(new Event("durationchange"));finishAt(10);
+  assert.equal(f.node("jump").disabled,true);assert.match(f.node("gap-note").textContent,/under 2s/);
+  assert.equal(f.stopped(),0);assert.equal(f.calls.length,0);assert.equal(f.draftCalls.length,1);
+});
+test("a two-second interior gap is bounded only on explicit capture and a short tail stays visible",async()=>{
+  const f=fixture({duration:15,draft:savedRanges([{start:0,end:5},{start:7,end:13.75}])});await f.tick();
+  f.node("jump").onclick();assert.equal(f.player.currentTime,5);
+  assert.equal(f.node("custom-duration").value,"6");assert.equal(f.stopped(),0);
+  const {work}=await f.capture(false);
+  f.player.currentTime=7.013;f.setElapsed(2013);f.player.ended=true;f.player.pause();await work;
+  assert.equal(f.node("review").hidden,false);assert.equal(f.node("segments").children.length,2);
+  assert.equal(f.node("clip-info").textContent,"Source 0:05 – 0:07");
+  assert.equal(f.calls.filter(m=>m.type==="recognize").length,0);
+  const tail=fixture({duration:15,draft:savedRanges([{start:0,end:13.75}])});await tail.tick();
+  assert.equal(tail.node("jump").disabled,true);assert.match(tail.node("gap-note").textContent,/under 2s/);
+  assert.equal(tail.node("progress-label").textContent,"Drafts for 13.7s of 15s");
+  tail.node("jump").onclick();assert.equal(tail.player.currentTime,12);
+});
+test("a changed or non-seekable source cannot be jumped to or sent",async()=>{
+  const f=fixture({draft:savedRanges([{start:0,end:5}])});await f.tick();
+  f.player.seekable={length:0};f.player.dispatchEvent(new Event("progress"));
+  assert.equal(f.node("jump").disabled,true);f.node("jump").onclick();assert.equal(f.player.currentTime,12);
+  f.player.currentSrc="other";f.player.dispatchEvent(new Event("emptied"));
+  assert.equal(f.node("timeline").hidden,true);assert.equal(f.node("segments").children.length,0);
+  assert.equal(f.node("jump").hidden,true);assert.equal(f.calls.length,0);
+  const g=fixture();await g.capture();g.player.duration=16;g.player.dispatchEvent(new Event("durationchange"));
+  await g.node("send").onclick({isTrusted:true});assert.equal(g.node("review").hidden,true);
+  assert.equal(g.calls.filter(m=>m.type==="recognize").length,0);
+});
+
+test("exactly two seconds at EOF retain the paused frame even when play resolves late",async()=>{
+  const f=fixture({duration:14});await f.tick();
+  f.player.play=async function(){this.paused=false;this.currentTime+=.012;this.dispatchEvent(new Event("play"));};
+  const {work}=await f.capture(false);
+  f.player.currentTime=14;f.player.ended=true;f.setElapsed(1990);f.player.pause();await work;
+  assert.equal(f.node("review").hidden,false);
+  assert.equal(f.node("clip-info").textContent,"Source 0:12 – 0:14");
+  assert.equal(f.calls.filter(m=>m.type==="recognize").length,0);
+});
+test("a paused start cannot silently move between Capture and recorder startup",async()=>{
+  const f=fixture();await f.tick();
+  const capture=f.node("capture").onclick();f.player.currentTime=24;await capture;
+  assert.equal(f.node("review").hidden,true);
+  assert.match(f.node("status").textContent,/playhead moved/);
+  assert.equal(f.stopped(),0);assert.equal(f.calls.filter(m=>m.type==="recognize").length,0);
+});
+
+test("a result for a different duration cannot install stale ranges after a confirmed request",async()=>{
+  const f=fixture();await f.capture();
+  const send=f.node("send").onclick({isTrusted:true});await f.tick();
+  f.player.duration=10;f.player.dispatchEvent(new Event("durationchange"));
+  f.finish({ok:true,segments:[{start:1,end:2,text:"no longer fits"}]});await send;await f.tick();
+  assert.equal(f.node("segments").children.length,0);assert.equal(f.tracks.length,0);
+  assert.equal(f.calls.filter(m=>m.type==="recognize").length,1);
+  assert.match(f.node("status").textContent,/Check usage/);
+});
+test("a small metadata refinement during translation retains the saved revision",async()=>{
+  let saved;
+  const f=fixture({draft:m=>{
+    if(m.type==="draft-load")return {ok:true,supported:true,revision:"current",draft:null};
+    saved=m;return {ok:true,supported:true,revision:"new"};
+  }});
+  await f.capture();const send=f.node("send").onclick({isTrusted:true});await f.tick();
+  f.player.duration=55.01;f.player.dispatchEvent(new Event("durationchange"));
+  f.finish({ok:true,segments:[{start:1,end:2,text:"fits"}]});await send;
+  assert.equal(saved.revision,"current");assert.equal(saved.duration,55.01);
+  assert.equal(f.node("segments").children.length,1);
 });

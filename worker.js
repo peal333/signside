@@ -8,7 +8,7 @@ const drafts=createDraftStore(chrome.storage,keys.protect);
 void keys.protect().catch(()=>{});
 chrome.action.onClicked.addListener(async tab=>{
   try{
-    await chrome.scripting.executeScript({target:{tabId:tab.id},files:["core.js","content.js"]});
+    await chrome.scripting.executeScript({target:{tabId:tab.id},files:["core.js","panel.js","content.js"]});
     await chrome.action.setBadgeText({tabId:tab.id,text:""});
   }catch{
     if(tab.id!=null) { await chrome.action.setBadgeText({tabId:tab.id,text:"!"}); await chrome.action.setTitle({tabId:tab.id,title:"SignSide cannot open on this page. Try an ordinary web page with an HTML5 video."}); }
