@@ -79,8 +79,8 @@ test("worker accepts key changes only from options and returns no key to content
     return new Response(JSON.stringify({id:"slrtx_fixture",object:"sign.translation",status:"completed",segments:[{start:0,end:1,text:"test"}]}),{status:202});
   };
   try{
-    assert.equal((await call({type:"recognize",confirmed:true,requestId:17,data:"A".repeat(12000000)},page)).ok,true);
-    assert.equal((await call({type:"recognize",confirmed:true,data:"A".repeat(26666672)},page)).ok,false);
+    assert.equal((await call({type:"recognize",confirmed:true,model:"iris.5.glance",requestId:17,data:"A".repeat(12000000)},page)).ok,true);
+    assert.equal((await call({type:"recognize",confirmed:true,model:"iris.5.glance",data:"A".repeat(26666672)},page)).ok,false);
     assert.equal(requestCount,1);
     assert.deepEqual(notices,[{tabId:7,options:{documentId:"doc-A"},
       message:{type:"translation-progress",requestId:17,stage:"sending",sequence:1}}]);
@@ -102,4 +102,67 @@ test("worker accepts key changes only from options and returns no key to content
   assert.equal((await call({type:"draft-load",...args},videoPage)).draft,null);
   assert.equal(listener({type:"draft-load",...args},{...videoPage,frameId:1},()=>{}),false);
   delete globalThis.chrome;
+});
+
+test("only Settings may update a model, with a local Glance default and no key or draft changes",async()=>{
+  const options={id:"isolated",url:"chrome-extension://isolated/options.html"};
+  const page={id:"isolated",tab:{id:9},frameId:0,url:"https://example.test/lesson"};
+  let listener;
+  const boot=async (name,storage)=>{
+    globalThis.chrome={storage,action:{onClicked:{addListener(){}}},runtime:{
+      id:"isolated",getURL:path=>"chrome-extension://isolated/"+path,onMessage:{addListener(fn){listener=fn;}}
+    }};
+    await import("../worker.js?test="+name);
+  };
+  const send=(m,s=options)=>new Promise(resolve=>{
+    if(!listener(m,s,resolve))resolve("rejected");
+  });
+  const originalFetch=globalThis.fetch;
+  const previous={rememberKey:false,unrelatedDraft:{cues:[{start:0,end:1,text:"draft"}]}};
+  const posted=[];
+  globalThis.fetch=async (_,options)=>{
+    assert.equal(options.method,"POST");
+    posted.push(JSON.parse(options.body).model);
+    return new Response(JSON.stringify({id:"slrtx_fixture",object:"sign.translation",status:"completed",segments:[]}),{status:202});
+  };
+  try{
+    const s=mock(structuredClone(previous));
+    s.session.data.apiKey=dummy;
+    await boot("legacy",s);
+    const read={type:"get-model"},write={type:"set-model",model:"iris.5.gaze"};
+    assert.deepEqual(await send(read),{ok:true,model:"iris.5.glance"});
+    assert.deepEqual(s.local.data,previous);
+    assert.equal(await send(write,page),"rejected");
+    assert.equal(await send(write,{...options,id:"another"}),"rejected");
+    assert.equal(await send(read,{...page,frameId:1}),"rejected");
+    const confirmed={type:"recognize",confirmed:true,data:"A".repeat(40)};
+    for(const bad of ["iris.5.new","toString","__proto__","",false,null,[],{},undefined]){
+      s.local.data.recognitionModel=bad;
+      assert.deepEqual(await send(read,page),{ok:true,model:"iris.5.glance"});
+      assert.equal((await send({...write,model:bad})).ok,false);
+      assert.equal((await send({...confirmed,model:bad},page)).ok,false);
+    }
+    assert.equal(posted.length,0);
+    const models=["iris.5.glimpse","iris.5.glance","iris.5.view","iris.5.gaze"];
+    for(const model of models){
+      assert.deepEqual(await send({...write,model}),{ok:true});
+      const snapshot=await send(read,page);
+      assert.deepEqual(snapshot,{ok:true,model});
+      await send({...write,model:model===models[3]?models[0]:models[3]});
+      assert.equal((await send({...confirmed,model:snapshot.model},page)).ok,true);
+    }
+    assert.deepEqual(posted,models);
+    assert.deepEqual(s.session.data,{apiKey:dummy});
+    assert.deepEqual(s.local.data,{...previous,recognitionModel:models[0]});
+    const restarted=mock(structuredClone(s.local.data));
+    await boot("restarted",restarted);
+    assert.deepEqual(await send(read),{ok:true,model:models[0]});
+    assert.deepEqual(await send({type:"has-key"}),{ok:true,available:false,remember:false});
+    await send({type:"clear-key"});
+    assert.deepEqual(await send(read),{ok:true,model:models[0]});
+    restarted.local.set=async()=>{throw Error("storage unavailable")};
+    assert.equal((await send(write)).ok,false);
+    assert.equal((await send(read)).model,models[0]);
+    assert.deepEqual(posted,models);
+  }finally{globalThis.fetch=originalFetch;delete globalThis.chrome;}
 });

@@ -78,6 +78,8 @@ test("panel markup has unique IDs and accessible names reference real elements",
   assert.match(html,/id="segments" role="img"/);
   assert.match(html,/id="seek" type="range"/);
   assert.match(html,/aria-label="Seek video" aria-describedby="seek-help segments clip-state"/);
+  assert.match(html,/id="preview-title"[^>]*aria-describedby="clip-info clip-model"/);
+  assert.match(html,/id="send-notice"[^>]*>[^<]*<span id="clip-model"/);
   assert.match(html,/id="send" aria-describedby="send-notice clip-info" disabled/);
 });
 

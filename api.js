@@ -1,9 +1,12 @@
+import "./core.js";
+const {defaultModel,isRecognitionModel}=globalThis.SignSideCore;
 export const endpoint="https://api.sign-speak.com/v1/sign/translations";
 const pending=new Set(["queued","in_progress"]);
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 export function isPublishableKey(key){return typeof key==="string"&&/^s8k_pk_[A-Za-z0-9_-]{1,500}$/.test(key);}
 
-export async function recognize({key,payload,request=fetch,wait=sleep,pollLimit=64,signal,onStage}){
+export async function recognize({key,payload,model=defaultModel,request=fetch,wait=sleep,pollLimit=64,signal,onStage}){
+  if(!isRecognitionModel(model))throw Error("Unsupported recognition model. Nothing was sent.");
   let lastStage;
   function report(stage){
     if(stage===lastStage)return;
@@ -33,7 +36,7 @@ export async function recognize({key,payload,request=fetch,wait=sleep,pollLimit=
   let job=await json(endpoint,{
     method:"POST",
     headers:{"Content-Type":"application/json","Idempotency-Key":crypto.randomUUID()},
-    body:JSON.stringify({model:"iris.5.glance",input:{data:payload,mime_type:"video/mp4"},response_format:"json"})
+    body:JSON.stringify({model,input:{data:payload,mime_type:"video/mp4"},response_format:"json"})
   },"starting translation");
   payload=null;
   if(job?.object!=="sign.translation"||!/^slrtx_[A-Za-z0-9_-]{1,120}$/.test(job?.id??""))throw jobError("Unexpected Sign-Speak job ID. No captions were added.");

@@ -169,6 +169,7 @@ globalThis.SignSidePanelUI = function (root) {
   #preview {display:block;width:100%;max-height:min(220px,34dvh);border-radius:10px;
     background:#040f13;margin:11px 0}
   #send-notice {font-size:13px;line-height:1.5;color:#d6e6e6}
+  #clip-model {color:var(--mint);font-weight:680;white-space:nowrap}
   #send-notice strong {color:var(--amber);font-weight:620}
   .actions {margin-top:12px}
   .actions .primary {flex:auto}
@@ -299,7 +300,7 @@ globalThis.SignSidePanelUI = function (root) {
       <button id="retry-save" hidden>Retry local save</button>
       <div id="capture-panel" role="tabpanel" aria-labelledby="tab-capture">
         <section id="translation" aria-label="Translation progress" hidden>
-          <div class="job-meta"><strong>Sign-Speak IRIS 5</strong><span id="job-source"></span></div>
+          <div class="job-meta"><strong id="job-model">Sign-Speak IRIS 5</strong><span id="job-source"></span></div>
           <div class="job-status">
             <span class="spinner" aria-hidden="true"></span>
             <p id="job-phase" role="status" aria-live="polite" aria-atomic="true"></p>
@@ -326,11 +327,11 @@ globalThis.SignSidePanelUI = function (root) {
         </div>
         <section id="review" hidden aria-labelledby="preview-title">
           <div id="clip-heading">
-            <h3 id="preview-title" tabindex="-1" aria-describedby="clip-info">${lockIcon}Private preview</h3>
+            <h3 id="preview-title" tabindex="-1" aria-describedby="clip-info clip-model">${lockIcon}Private preview</h3>
             <span id="clip-info"></span>
           </div>
           <video id="preview" controls muted playsinline aria-label="Temporary captured clip preview"></video>
-          <p id="send-notice">Only share clips you have permission to send. Sign-Speak IRIS 5 receives this video without audio. <strong>Sending may use credits.</strong> Provider retention terms apply.</p>
+          <p id="send-notice">Sign-Speak will use <span id="clip-model"></span> for this video-only clip. Only send it with permission. <strong>Sending may use credits.</strong> Provider retention terms apply.</p>
           <div class="actions">
             <button class="primary" id="send" aria-describedby="send-notice clip-info" disabled>Send clip to Sign-Speak</button>
             <button id="discard">Discard</button>
@@ -430,7 +431,7 @@ globalThis.SignSidePanelUI = function (root) {
     const panel = q("panel");
     panel.dataset.draft = String(hasDraft);
     panel.dataset.key = keyConfigured ? "ready" : "unset";
-    q("settings").title = q("key-status").textContent;
+    q("settings").title = "Recognition model and API key · " + q("key-status").textContent;
     q("close").title = sending ? "Close panel and keep waiting for translation" : prepared ? "Close and discard private preview" : "Close SignSide";
     q("close").setAttribute?.("aria-label", q("close").title);
     q("count").hidden = !hasDraft;

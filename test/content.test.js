@@ -5,7 +5,7 @@ import vm from "node:vm";
 const panel=readFileSync(new URL("../panel.js",import.meta.url),"utf8");
 const source=panel+"\n"+readFileSync(new URL("../content.js",import.meta.url),"utf8");
 const core=readFileSync(new URL("../core.js",import.meta.url),"utf8");
-function fixture({draft=null,mode="live",href="https://site.test/a",duration=55,debug=true,keyAvailable=true,encodeError=false}={}){
+function fixture({draft=null,mode="live",href="https://site.test/a",duration=55,debug=true,keyAvailable=true,encodeError=false,getModel=()=>"iris.5.glance"}={}){
   const nodes=new Map(),frames=new Map(),calls=[],draftCalls=[],tracks=[],observers=[];
   const timers=new Set();
   let message;
@@ -32,7 +32,7 @@ function fixture({draft=null,mode="live",href="https://site.test/a",duration=55,
   class FileReader{readAsDataURL(){queueMicrotask(()=>{if(encodeError)return this.onerror();this.result="data:video/mp4;base64,AAAB";this.onload();});}}
   class Observer{constructor(cb){this.cb=cb;observers.push(this);}observe(){}disconnect(){this.disconnected=true;}}
   const s=vm.createContext({chrome:{runtime:{id:"fixture",onMessage:{addListener(fn){message=fn;}},async sendMessage(m){
-    if(m.type.startsWith("draft-")){draftCalls.push(m);return draft?draft(m):{ok:true,supported:false};}calls.push(m);if(m.type==="has-key")return {ok:true,available:keyAvailable};if(m.type==="recognize")return new Promise((resolve,reject)=>{finish=resolve;fail=reject;});
+    if(m.type.startsWith("draft-")){draftCalls.push(m);return draft?draft(m):{ok:true,supported:false};}calls.push(m);if(m.type==="has-key")return {ok:true,available:keyAvailable};if(m.type==="get-model")return {ok:true,model:getModel()};if(m.type==="recognize")return new Promise((resolve,reject)=>{finish=resolve;fail=reject;});
   }}},document,window,location,innerWidth:1200,innerHeight:900,AbortController,Blob,URL:mockURL,MediaRecorder,FileReader,MutationObserver:Observer,ResizeObserver:Observer,getComputedStyle:()=>({opacity}),VTTCue:class{constructor(startTime,endTime,text){Object.assign(this,{startTime,endTime,text});}},performance:{now:()=>now},setTimeout,clearTimeout,setInterval(fn){timers.add(fn);return fn;},clearInterval(fn){timers.delete(fn);},requestAnimationFrame(fn){frames.set(++i,fn);return i;},cancelAnimationFrame(id){frames.delete(id);}});
   vm.runInContext(core,s);if(debug)s.SignSideCore.debugOffline=true;vm.runInContext(source,s);
   const tick=()=>new Promise(resolve=>setImmediate(resolve));
@@ -858,4 +858,60 @@ test("processing holds the actual clip, switches to green only on usable cues, a
   assert.equal(orange.hidden,true);assert.equal(q("timeline").hidden,true);
   f.finish({ok:true,segments:[{start:0,end:1,text:"Late"}]});await done;
   assert.equal(green.children.length,0);assert.equal(orange.hidden,true);
+});
+
+test("capture, preview, progress and confirmed send keep one model even across a settings change",async()=>{
+  let selected="iris.5.glance",draft=null;
+  const store=m=>{
+    if(m.type==="draft-load")return {ok:true,supported:true,revision:null,draft};
+    assert.equal(m.type,"draft-save");
+    draft=structuredClone(m.draft);
+    assert.deepEqual(Object.keys(draft).sort(),["cues","ranges"]);
+    return {ok:true,supported:true,revision:"saved"};
+  };
+  const f=fixture({debug:false,getModel:()=>selected,draft:store}),q=f.node;
+  for(const [i,name] of ["Glance","Glimpse","View","Gaze"].entries()){
+    f.player.currentTime=i*9;
+    const model="iris.5."+name.toLowerCase();
+    selected=model;
+    await f.capture();
+    assert.equal(q("settings").textContent,"Settings");
+    assert.equal(q("clip-model").textContent,"IRIS 5 "+name);
+    selected=name==="Gaze"?"iris.5.glimpse":"iris.5.gaze";
+    f.window.dispatchEvent(new Event("focus"));await f.tick();
+    assert.equal(q("clip-model").textContent,"IRIS 5 "+name);
+    assert.equal(f.calls.filter(m=>m.type==="recognize").length,i);
+    const send=q("send").onclick({isTrusted:true});
+    assert.equal(q("job-model").textContent,"Sign-Speak IRIS 5 "+name);
+    await f.tick();
+    const calls=f.calls.filter(m=>m.type==="recognize");
+    assert.equal(calls.length,i+1);
+    assert.equal(calls.at(-1).model,model);
+    assert.equal(calls.at(-1).confirmed,true);
+    f.finish({ok:true,segments:[{start:.5,end:1.5,text:name+" draft"}]});
+    await send;
+  }
+  assert.equal(draft.ranges.length,4);
+  const reopened=fixture({debug:false,keyAvailable:false,getModel:()=>"iris.5.view",draft:store});
+  await reopened.tick();
+  assert.deepEqual(reopened.tracks[0].cues.map(c=>c.text),["Glance draft","Glimpse draft","View draft","Gaze draft"]);
+  assert.equal(reopened.calls.some(m=>m.type==="recognize"),false);
+  assert.equal(reopened.node("export").disabled,false);
+});
+test("a discarded preview cannot carry its model into the next capture",async()=>{
+  let model="iris.5.gaze";
+  const f=fixture({debug:false,getModel:()=>model});
+  await f.capture();
+  f.node("discard").onclick();
+  model="iris.5.view";await f.capture();
+  assert.equal(f.node("clip-model").textContent,"IRIS 5 View");
+  assert.equal(f.calls.some(m=>m.type==="recognize"),false);
+});
+test("a malformed worker preference cannot produce a preview or a send",async()=>{
+  const f=fixture({debug:false,getModel:()=>"unsupported"});
+  await f.tick();await f.node("capture").onclick();
+  assert.match(f.node("status").textContent,/recognition model/);
+  assert.equal(f.player.paused,true);
+  assert.equal(f.node("send").disabled,true);
+  assert.equal(f.calls.some(m=>m.type==="recognize"),false);
 });

@@ -1,6 +1,18 @@
 (function(root){
 "use strict";
 const capturePresets=[5,10,15,30,60],minCapture=2,maxDuration=120,maxClipBytes=20000000;
+// Shared by Settings, the preview, and the worker. Never construct an API
+// alias from arbitrary page text or a preference outside this list.
+const recognitionModels=Object.freeze({
+  "iris.5.glimpse":"Glimpse",
+  "iris.5.glance":"Glance",
+  "iris.5.view":"View",
+  "iris.5.gaze":"Gaze"
+});
+const defaultModel="iris.5.glance";
+function isRecognitionModel(value){
+  return typeof value==="string"&&Object.hasOwn(recognitionModels,value);
+}
 function durationSeconds(preset,custom){
   const n=Number(preset==="custom"?custom:preset);
   if(preset==="custom"){
@@ -97,5 +109,5 @@ function seekTarget(windows,duration,time,direction=0){
 }
 // Developer-only switch. Release builds keep sample output inaccessible.
 const debugOffline=false;
-root.SignSideCore={debugOffline,cues,fixture,srt,timestamp,overlaps,editedText,capturePresets,maxDuration,maxClipBytes,durationSeconds,minCapture,clock,span,draftTimeline,nextGap,seekTarget};
+root.SignSideCore={recognitionModels,defaultModel,isRecognitionModel,debugOffline,cues,fixture,srt,timestamp,overlaps,editedText,capturePresets,maxDuration,maxClipBytes,durationSeconds,minCapture,clock,span,draftTimeline,nextGap,seekTarget};
 })(globalThis);

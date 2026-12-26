@@ -149,3 +149,21 @@ test("seek targets respect finite source bounds, holes, direction and unavailabl
     {length:1,start:()=>NaN,end:()=>5}])assert.equal(c.seekTarget(unavailable,30,8),null);
   assert.equal(target(NaN),null);
 });
+
+test("translation accepts exactly the four documented IRIS model aliases before any network call",async()=>{
+  const models=["iris.5.glimpse","iris.5.glance","iris.5.view","iris.5.gaze"];
+  assert.equal(c.defaultModel,"iris.5.glance");
+  assert.deepEqual(Object.keys(c.recognitionModels),models);
+  const sent=[];
+  const request=async(url,options)=>{
+    assert.equal(url,endpoint);
+    sent.push(JSON.parse(options.body).model);
+    return json(job("completed",{segments:[]}),202);
+  };
+  for(const model of models)await recognize({key:"fake",payload:"AAAB",model,request});
+  assert.deepEqual(sent,models);
+  for(const model of [null,{},["iris.5.view"],"iris.5.glance ","IRIS.5.VIEW","constructor","slr.4.md"]){
+    await assert.rejects(recognize({key:"fake",payload:"AAAB",model,request}),/Unsupported recognition model/);
+  }
+  assert.deepEqual(sent,models);
+});

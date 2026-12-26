@@ -243,7 +243,7 @@ async function refreshKeyStatus(){
   try{
     const {available}=await request({type:"has-key"});keyConfigured=available===true;
     q("key-status").textContent=keyConfigured?"Key configured":"API key required";
-    q("settings").textContent=keyConfigured?"Manage key":"Set API key";
+    q("settings").textContent=keyConfigured?"Settings":"Set API key";
     q("settings").className=keyConfigured?"":"primary";
   }catch{
     keyConfigured=null;
@@ -702,7 +702,15 @@ q("capture").onclick=async()=>{
     }
     selection();
     const pausedAt=v.paused?v.currentTime:null;
-    if(live&&!(await request({type:"has-key"})).available)throw Error("Add your own Sign-Speak API key to capture more. Saved captions can be replayed and exported without a key.");
+    // Pin the model once per live capture. Changing Settings while the
+    // preview is open affects the next capture, even across tabs.
+    let model;
+    if(live){
+      const [keyStatus,preference]=await Promise.all([request({type:"has-key"}),request({type:"get-model"})]);
+      if(!keyStatus.available)throw Error("Add your own Sign-Speak API key to capture more. Saved captions can be replayed and exported without a key.");
+      if(!core.isRecognitionModel(preference.model))throw Error("Check the recognition model in Settings before capturing.");
+      model=preference.model;
+    }
     if(!stillOriginal(state)||controller.signal.aborted)return;
     // Loading a draft and checking the key can both yield while the player moves.
     if(pausedAt!==null&&(!v.paused||v.currentTime!==pausedAt))
@@ -721,7 +729,9 @@ q("capture").onclick=async()=>{
     if(core.overlaps(ranges,clip.offset,clip.offset+clip.duration))
       throw Error("Capture overlapped an earlier segment. Nothing was sent; your captions are kept.");
     if(live){
-      prepared=clip;url=URL.createObjectURL(clip.blob);q("preview").src=url;q("review").hidden=false;
+      prepared={...clip,model};
+      q("clip-model").textContent="IRIS 5 "+core.recognitionModels[model];
+      url=URL.createObjectURL(clip.blob);q("preview").src=url;q("review").hidden=false;
       q("clip-info").textContent="Source "+core.clock(clip.offset)+" – "+core.clock(clip.offset+clip.duration);
       say("Nothing has been sent. Review this clip before choosing Send.");
       syncUI();ui.show("preview");
@@ -781,9 +791,10 @@ chrome.runtime.onMessage.addListener((message,sender)=>{
 });
 function startTranslation(state){
   const job={state,id:++requestSequence,sequence:0,started:performance.now(),
-    offset:prepared.offset,duration:prepared.duration};
+    offset:prepared.offset,duration:prepared.duration,model:prepared.model};
   sending=job;
   say("");lock(true);
+  q("job-model").textContent="Sign-Speak IRIS 5 "+core.recognitionModels[job.model];
   q("job-source").textContent=q("clip-info").textContent;
   q("translation").hidden=false;
   showPhase(job,"preparing");
@@ -824,7 +835,7 @@ q("send").onclick=async event=>{
     if(sending!==job||!stillOriginal(state))return;
     if(!clipStillFits(meta))throw Error("The video changed while preparing the clip. Nothing was sent.");
     job.submitted=true;
-    const pending=request({type:"recognize",requestId:job.id,data,confirmed:true});
+    const pending=request({type:"recognize",requestId:job.id,model:job.model,data,confirmed:true});
     data=null;
     const result=await pending;
     if(sending!==job||!stillOriginal(state))return;

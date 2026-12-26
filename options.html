@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>SignSide · API settings</title>
+<title>SignSide · Settings</title>
 <style>
   :root {
     color-scheme:dark;--mint:#a3eddc;--white:#f3fbf9;--muted:#b4cacc;--line:#30484d;
@@ -24,8 +24,17 @@
   .card {background:#11252b;border:1px solid #436066;border-radius:18px;
     box-shadow:0 16px 48px #03131559,0 3px 10px #00191c42;padding:clamp(17px,4vw,28px)}
   label {display:block;font-weight:620;margin-top:21px}
-  input[type=password] {display:block;width:100%;font:inherit;color:inherit;
+  select,input[type=password] {display:block;width:100%;font:inherit;color:inherit;
     background:#0b1b20;border:1px solid #607f84;border-radius:9px;padding:11px 13px;margin-top:7px}
+  .model {margin-bottom:16px;padding-block:18px}
+  .model-row {display:flex;align-items:center;justify-content:space-between;gap:8px 14px;flex-wrap:wrap}
+  .model label {margin:0;font-size:17px;font-weight:670;letter-spacing:-.02em}
+  .model select {cursor:pointer;width:auto;max-width:100%;min-height:42px;padding:8px 10px;
+    margin:0;font-weight:620;color:var(--mint);border-color:#507871}
+  #model-help {margin-top:7px;font-size:14px}
+  #model-status {color:var(--mint)}
+  #model-status[data-error=true] {color:#ffd39e}
+  @media(max-width:480px){.model select {width:100%}}
   input::placeholder {color:#9ab7b9}
   .remember {display:flex;align-items:center;gap:9px;cursor:pointer}
   input[type=checkbox] {margin:0;width:17px;height:17px;flex:none;accent-color:var(--mint);cursor:pointer}
@@ -56,6 +65,14 @@
     <img src="icons/signside-128.png" alt="">
     <div><h1>SignSide</h1><span>ASL → English captions</span></div>
   </header>
+  <section class="card model" aria-labelledby="model-label">
+    <div class="model-row">
+      <label for="model" id="model-label">Recognition model</label>
+      <select id="model" aria-describedby="model-help model-status" disabled></select>
+    </div>
+    <p id="model-help"></p>
+    <small id="model-status" role="status" aria-atomic="true">Loading model…</small>
+  </section>
   <section class="card" aria-labelledby="api-heading">
     <h2 id="api-heading">Connect Sign-Speak</h2>
     <p>Use your own API key to create English drafts with IRIS 5. Sending a clip for translation can use credits.</p>
@@ -65,7 +82,7 @@
     <label class="remember"><input type="checkbox" id="remember" checked aria-describedby="storage-help">Remember key on this device</label>
     <small id="storage-help">Only trusted extension contexts can access the key in this Chrome profile. SignSide does not sync or encrypt it. Uncheck and save to keep the key for this session only.</small>
     <div class="actions">
-      <button id="save" type="button">Save settings</button>
+      <button id="save" type="button">Save key settings</button>
       <button id="clear" type="button">Forget key</button>
     </div>
     <p id="status" role="status" aria-atomic="true">Checking key settings…</p>

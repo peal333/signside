@@ -2,6 +2,7 @@ import "./core.js";
 import {recognize} from "./api.js";
 import {createKeyStore} from "./key-store.js";
 import {createDraftStore} from "./draft-store.js";
+const {isRecognitionModel,defaultModel}=globalThis.SignSideCore;
 const keys=createKeyStore(chrome.storage);
 const drafts=createDraftStore(chrome.storage,keys.protect);
 // Restrict extension storage as the worker starts, even before a key is used.
@@ -29,9 +30,20 @@ function reportStages(sender,requestId){
 }
 chrome.runtime.onMessage.addListener((m,s,reply)=>{
   if(s.id!==chrome.runtime.id||!m?.type) return false;
-  if(!((onPage(s)&&["has-key","options","recognize","draft-load","draft-save","draft-delete"].includes(m.type))||(trustedOptions(s)&&["has-key","set-key","clear-key"].includes(m.type)))) return false;
+  if(!((onPage(s)&&["has-key","get-model","options","recognize","draft-load","draft-save","draft-delete"].includes(m.type))||(trustedOptions(s)&&["has-key","get-model","set-model","set-key","clear-key"].includes(m.type)))) return false;
   (async()=>{
     if(m.type==="options"){await chrome.runtime.openOptionsPage();return {};}
+    if(m.type==="get-model"){
+      await keys.protect();
+      const {recognitionModel}=await chrome.storage.local.get("recognitionModel");
+      return {model:isRecognitionModel(recognitionModel)?recognitionModel:defaultModel};
+    }
+    if(m.type==="set-model"){
+      if(!isRecognitionModel(m.model))throw Error("Choose a supported IRIS 5 model.");
+      await keys.protect();
+      await chrome.storage.local.set({recognitionModel:m.model});
+      return {};
+    }
     if(m.type==="set-key"){
       const key=typeof m.key==="string"?m.key.trim():"";
       if(typeof m.remember!=="boolean")throw Error("Choose whether to remember the key.");
@@ -46,8 +58,10 @@ chrome.runtime.onMessage.addListener((m,s,reply)=>{
     if(m.type==="has-key")return trustedOptions(s)?{available:!!apiKey,remember}:{available:!!apiKey};
     if(!apiKey)throw Error("Set a publishable key in SignSide options before sending.");
     if(m.confirmed!==true||typeof m.data!=="string"||m.data.length<32||m.data.length>Math.ceil(globalThis.SignSideCore.maxClipBytes/3)*4||!/^[A-Za-z0-9+/]+={0,2}$/.test(m.data))throw Error("Invalid clip or missing confirmation.");
+    // A settings change after capture must never switch the reviewed clip.
+    if(!isRecognitionModel(m.model))throw Error("Invalid preview model. Capture again. Nothing was sent.");
     const payload=m.data; m.data=null;
-    return await recognize({key:apiKey,payload,signal:AbortSignal.timeout(180000),onStage:reportStages(s,m.requestId)});
+    return await recognize({key:apiKey,payload,model:m.model,signal:AbortSignal.timeout(180000),onStage:reportStages(s,m.requestId)});
   })().then(result=>reply({ok:true,...result}), e=>reply({ok:false,error:e.message||"Unexpected extension error."}));
   return true;
 });
