@@ -12,7 +12,7 @@ h2 {font-size:22px;margin:0;letter-spacing:-.04em} .brand{display:flex;align-ite
 .cue-editor label {font-size:12px;color:#c1d8d5;margin-bottom:4px}
 .cue-editor textarea {width:100%;min-height:54px;resize:vertical;background:#173138;color:inherit;border:1px solid #52757b;border-radius:8px;padding:8px;line-height:1.35}
 .cue-editor button {min-height:30px;margin-top:4px;font-size:13px}
-#summary {margin:8px 0;font-weight:600} #editors {padding-right:4px} header{position:sticky;top:0;background:#102228;padding:4px 0 8px;z-index:1} #panel:has(#results:not([hidden])) #intro,#panel:has(#results:not([hidden])) #restore-row{display:none} #results .row{margin-top:7px} #status{margin:7px 0} #storage-status{margin:6px 0} #panel{scrollbar-gutter:stable}
+#summary {margin:8px 0;font-weight:600} #editors {padding-right:4px} header{position:sticky;top:-16px;background:#102228;margin:-16px -16px 0;padding:16px 16px 8px;z-index:1} #panel:has(#results:not([hidden])) #intro,#panel:has(#results:not([hidden])) #restore-row{display:none} #results .row{margin-top:7px} #status{margin:7px 0} #storage-status{margin:6px 0} #panel{scrollbar-gutter:stable}
 </style><div id="panel" aria-label="SignSide caption controls">
 <header><div class="brand"><svg class="brandmark" viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="11" fill="#a3eddc"/><path d="M10 11h20v15H19l-6 4v-4h-3z" fill="#102228"/><path d="M14 16h12m-12 5h9" stroke="#a3eddc" stroke-width="2.5" stroke-linecap="round"/></svg><div><h2>SignSide</h2><span class="eyebrow">ASL → English</span></div></div><button id="close" type="button" aria-label="Close SignSide" title="Close SignSide">×</button></header>
 <p class="dim" id="intro">Turn a segment of an ASL video into editable English captions. Powered by Sign-Speak IRIS 5.</p>
@@ -30,15 +30,23 @@ if(!debug)q("mode").value="live";
 document.documentElement.append(host);
 let prepared=null,url=null,captureAbort=null,busy=false,active=null,track=null,installed=[],detach=null,replayEnd=null;
 let stopWatching=null,session=null,ranges=[],isDemo=false,editControls=[],sending=false;
-let captionHost=null,captionText=null;
+let captionHost=null,captionText=null,keyConfigured=null;
 const say=s=>q("status").textContent=s;
 function storageStatus(text,warning=false){q("storage-status").textContent=text;q("storage-status").className=warning?"warning":"";}
 function mode(){return debug&&q("mode").value==="demo"?"demo":"live";}
 function hint(){q("hint").textContent=mode()==="live"?"Video-only capture. Exported SRT preserves the original video timing.":"DEBUG · Offline demo captions are labeled sample text, not a translation.";}
 async function refreshKeyStatus(){
   if(debug){q("key-status").textContent="Debug build · sample mode available";return;}
-  try{const {available}=await request({type:"has-key"});q("key-status").textContent=available?"● API key configured":"API key required for translation";q("settings").textContent=available?"Manage key":"Set API key";}
-  catch(e){q("key-status").textContent="Could not check API key";}
+  try{
+    const {available}=await request({type:"has-key"});keyConfigured=available===true;
+    q("key-status").textContent=keyConfigured?"● API key configured":"API key required for translation";
+    q("settings").textContent=keyConfigured?"Manage key":"Set API key";
+    q("settings").className=keyConfigured?"":"primary";
+    q("capture").disabled=busy||!keyConfigured;
+    if(!keyConfigured&&!installed.length)say("Set your API key to begin. Saved captions can be reviewed without a key.");
+    else if(keyConfigured&&q("status").textContent?.startsWith("Set your API key to begin"))say("Ready. Seek to the signing you want to caption.");
+  }catch(e){keyConfigured=null;q("key-status").textContent="Could not check API key";q("capture").disabled=busy;}
+
 }
 function draftMessage(state,type,mode,extra={}){return {type,mode,href:state.href,source:state.source,duration:state.duration,...extra};}
 function updateStorageLabel(state){
@@ -164,7 +172,7 @@ function watchSource(video){
 }
 globalThis.SignSidePanel={toggle(){if(host.style.display==="none"){host.style.display="block";void refreshKeyStatus();if(!busy&&!installed.length){say("Ready. Restore saved captions or capture a segment.");void restoreCurrent(mode(),true);}}else close();}};
 function lock(on){
-  busy=on;q("capture").disabled=on;q("mode").disabled=on;q("duration").disabled=on;q("custom-duration").disabled=on;
+  busy=on;q("capture").disabled=on||(!debug&&keyConfigured===false);q("mode").disabled=on;q("duration").disabled=on;q("custom-duration").disabled=on;
   q("send").disabled=on||!prepared;q("discard").disabled=on;
   q("replay").disabled=on||!installed.length;q("export").disabled=on||!installed.length;
   q("clear").disabled=on;q("retry-save").disabled=on;q("restore").disabled=on||!!installed.length;q("caption-position").disabled=on;q("caption-display").disabled=on;
@@ -451,5 +459,6 @@ q("settings").onclick=()=>request({type:"options"}).catch(e=>say(e.message));
 window.addEventListener("pagehide",destroy);
 hint();void refreshKeyStatus();
 window.addEventListener("focus",()=>{if(host.style.display!=="none")void refreshKeyStatus();});
+document.addEventListener("visibilitychange",()=>{if(!document.hidden&&host.style.display!=="none")void refreshKeyStatus();});
 say("Ready. Seek to the signing you want to caption.");void restoreCurrent(mode(),true);
 })();

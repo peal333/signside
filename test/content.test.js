@@ -428,7 +428,7 @@ test("later queued successful save includes all edits after an earlier write fai
 test("release UI starts in live mode and never restores old demo drafts",async()=>{
   const f=fixture({debug:false,mode:"demo",keyAvailable:false,draft:m=>({ok:true,supported:true,revision:null,draft:m.mode==="demo"?{ranges:[{start:0,end:6}],cues:[{start:0,end:6,text:"[Demo] old"}]}:null})});
   await f.tick();assert.equal(f.node("mode").value,"live");assert.equal(f.node("debug-row").hidden,true);
-  assert.equal(f.node("settings").textContent,"Set API key");assert.match(f.node("key-status").textContent,/required/);
+  assert.equal(f.node("settings").textContent,"Set API key");assert.equal(f.node("settings").className,"primary");assert.equal(f.node("capture").disabled,true);assert.match(f.node("key-status").textContent,/required/);
   assert(f.draftCalls.every(m=>m.mode==="live"));assert.equal(f.tracks.length,0);
   f.node("mode").value="demo";f.node("mode").onchange();assert.equal(f.node("mode").value,"live");
   await f.node("capture").onclick();assert.match(f.node("status").textContent,/Add your own/);assert.equal(f.tracks.length,0);
