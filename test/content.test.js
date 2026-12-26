@@ -5,8 +5,10 @@ import vm from "node:vm";
 const panel=readFileSync(new URL("../panel.js",import.meta.url),"utf8");
 const source=panel+"\n"+readFileSync(new URL("../content.js",import.meta.url),"utf8");
 const core=readFileSync(new URL("../core.js",import.meta.url),"utf8");
-function fixture({draft=null,mode="live",href="https://site.test/a",duration=55,debug=true,keyAvailable=true}={}){
+function fixture({draft=null,mode="live",href="https://site.test/a",duration=55,debug=true,keyAvailable=true,encodeError=false}={}){
   const nodes=new Map(),frames=new Map(),calls=[],draftCalls=[],tracks=[],observers=[];
+  const timers=new Set();
+  let message;
   let i=0,now=0,finish,fail,opacity="1",blobSize=256;
   const appended=[];
   const downloads=[],objects=new Map();let urlCounter=0;
@@ -26,11 +28,11 @@ function fixture({draft=null,mode="live",href="https://site.test/a",duration=55,
   }});
   const window=new EventTarget(),location={href};
   class MediaRecorder{static isTypeSupported(){return true;} constructor(){this.state="inactive";this.mimeType="video/mp4";}start(){this.state="recording";}stop(){this.state="inactive";queueMicrotask(()=>{this.ondataavailable({data:new Blob([new Uint8Array(blobSize)])});this.onstop();});}}
-  class FileReader{readAsDataURL(){queueMicrotask(()=>{this.result="data:video/mp4;base64,AAAB";this.onload();});}}
+  class FileReader{readAsDataURL(){queueMicrotask(()=>{if(encodeError)return this.onerror();this.result="data:video/mp4;base64,AAAB";this.onload();});}}
   class Observer{constructor(cb){this.cb=cb;observers.push(this);}observe(){}disconnect(){this.disconnected=true;}}
-  const s=vm.createContext({chrome:{runtime:{async sendMessage(m){
+  const s=vm.createContext({chrome:{runtime:{id:"fixture",onMessage:{addListener(fn){message=fn;}},async sendMessage(m){
     if(m.type.startsWith("draft-")){draftCalls.push(m);return draft?draft(m):{ok:true,supported:false};}calls.push(m);if(m.type==="has-key")return {ok:true,available:keyAvailable};if(m.type==="recognize")return new Promise((resolve,reject)=>{finish=resolve;fail=reject;});
-  }}},document,window,location,innerWidth:1200,innerHeight:900,AbortController,Blob,URL:mockURL,MediaRecorder,FileReader,MutationObserver:Observer,ResizeObserver:Observer,getComputedStyle:()=>({opacity}),VTTCue:class{constructor(startTime,endTime,text){Object.assign(this,{startTime,endTime,text});}},performance:{now:()=>now},setTimeout,clearTimeout,requestAnimationFrame(fn){frames.set(++i,fn);return i;},cancelAnimationFrame(id){frames.delete(id);}});
+  }}},document,window,location,innerWidth:1200,innerHeight:900,AbortController,Blob,URL:mockURL,MediaRecorder,FileReader,MutationObserver:Observer,ResizeObserver:Observer,getComputedStyle:()=>({opacity}),VTTCue:class{constructor(startTime,endTime,text){Object.assign(this,{startTime,endTime,text});}},performance:{now:()=>now},setTimeout,clearTimeout,setInterval(fn){timers.add(fn);return fn;},clearInterval(fn){timers.delete(fn);},requestAnimationFrame(fn){frames.set(++i,fn);return i;},cancelAnimationFrame(id){frames.delete(id);}});
   vm.runInContext(core,s);if(debug)s.SignSideCore.debugOffline=true;vm.runInContext(source,s);
   const tick=()=>new Promise(resolve=>setImmediate(resolve));
   async function capture(finishNormally=true){
@@ -38,7 +40,7 @@ function fixture({draft=null,mode="live",href="https://site.test/a",duration=55,
     await tick();
     if(finishNormally){const seconds=Number(node("duration").value==="custom"?node("custom-duration").value:node("duration").value);player.currentTime=start+seconds;now+=seconds*1000;for(const fn of frames.values())fn();await work;}return {work};
   }
-  return {node,player,tracks,calls,draftCalls,window,location,downloads,appended,setOpacity:v=>{opacity=v;},setBlobSize:n=>{blobSize=n;},finish:(...a)=>finish(...a),fail:(...a)=>fail(...a),capture,tick,setElapsed:ms=>{now=ms;},stopped:()=>stopped,mutate:records=>observers.filter(x=>!x.disconnected).forEach(x=>x.cb(records))};
+  return {node,player,tracks,calls,draftCalls,window,location,downloads,appended,timers,progress:(m,sender={id:"fixture"})=>message({type:"translation-progress",...m},sender),setOpacity:v=>{opacity=v;},setBlobSize:n=>{blobSize=n;},toggle:()=>s.SignSidePanel.toggle(),pendingReply:()=>finish,finish:(...a)=>finish(...a),fail:(...a)=>fail(...a),capture,tick,setElapsed:ms=>{now=ms;},stopped:()=>stopped,mutate:records=>observers.filter(x=>!x.disconnected).forEach(x=>x.cb(records))};
 }
 test("navigation during capture stops tracks and leaves no Send preview",async()=>{
   const f=fixture(),{work}=await f.capture(false);
@@ -595,4 +597,124 @@ test("a small metadata refinement during translation retains the saved revision"
   f.finish({ok:true,segments:[{start:1,end:2,text:"fits"}]});await send;
   assert.equal(saved.revision,"current");assert.equal(saved.duration,55.01);
   assert.equal(f.node("segments").children.length,1);
+});
+
+test("only trusted Send starts one scoped activity, with elapsed time and ordered worker stages",async()=>{
+  const f=fixture(),q=f.node;
+  await f.capture();
+  assert.equal(f.timers.size,0);
+  const work=q("send").onclick({isTrusted:true});
+  assert.equal(q("job-phase").textContent,"Preparing clip…");
+  assert.equal(q("translation").hidden,false);
+  assert.equal(q("job-source").textContent,q("clip-info").textContent);
+  assert.equal(q("job-elapsed").textContent,"0:00");
+  assert.equal(q("review").hidden,true);
+  assert.equal(q("send").disabled,true);
+  assert.equal(f.timers.size,1);
+  await q("send").onclick({isTrusted:true});
+  await f.tick();
+  const requests=f.calls.filter(m=>m.type==="recognize");
+  assert.equal(requests.length,1);
+  const {requestId}=requests[0];
+  assert.ok(Number.isSafeInteger(requestId));
+  const advance=(stage,sequence)=>f.progress({requestId,stage,sequence});
+  advance("sending",1);
+  assert.equal(q("job-phase").textContent,"Sending to Sign-Speak…");
+  advance("queued",2);
+  assert.equal(q("job-phase").textContent,"Waiting in queue…");
+  for(const sender of [{id:"other"},{id:"fixture",tab:{id:7}}])
+    f.progress({requestId,stage:"in_progress",sequence:3},sender);
+  f.progress({requestId:requestId+1,stage:"in_progress",sequence:3});
+  advance("sending",1);advance("untrusted response",3);advance("in_progress",NaN);
+  assert.equal(q("job-phase").textContent,"Waiting in queue…");
+  advance("in_progress",3);
+  f.setElapsed(13000);for(const tick of f.timers)tick();
+  assert.equal(q("job-elapsed").textContent,"0:07");
+  assert.equal(q("job-phase").textContent,"Translating clip…");
+  f.finish({ok:true,segments:[{start:0,end:1,text:"Fixture"}]});
+  await work;
+  advance("queued",4);
+  assert.equal(q("job-phase").textContent,"");
+  assert.equal(q("translation").hidden,true);
+  assert.equal(f.timers.size,0);
+  assert.equal(q("status").dataset.tone,"success");
+  assert.equal(q("status").textContent,"1 draft subtitle added.");
+  assert.equal(q("draft-panel").hidden,false);
+});
+test("a previous video's progress and result cannot unlock a newer translation",async()=>{
+  const f=fixture(),q=f.node;
+  const begin=async()=>{
+    await f.capture();
+    const done=q("send").onclick({isTrusted:true});
+    await f.tick();
+    const id=f.calls.filter(m=>m.type==="recognize").at(-1).requestId;
+    return {done,id,reply:f.pendingReply()};
+  };
+  const first=await begin();
+  f.progress({requestId:first.id,stage:"queued",sequence:1});
+  f.player.currentSrc="https://site.test/b.mp4";f.player.dispatchEvent(new Event("emptied"));
+  assert.equal(f.timers.size,0);assert.equal(q("translation").hidden,true);
+  assert.match(q("status").textContent,/may still finish and use credits/);
+  await q("restore").onclick();
+  const second=await begin();
+  assert.notEqual(first.id,second.id);
+  f.progress({requestId:second.id,stage:"sending",sequence:1});
+  f.progress({requestId:first.id,stage:"in_progress",sequence:2});
+  first.reply({ok:true,segments:[{start:1,end:3,text:"Wrong video"}]});
+  await first.done;
+  assert.equal(q("job-phase").textContent,"Sending to Sign-Speak…");
+  assert.equal(q("tab-draft").disabled,true);
+  assert.equal(f.timers.size,1);
+  assert.equal(f.tracks.length,0);
+  second.reply({ok:true,segments:[{start:1,end:2,text:"Right video"}]});
+  await second.done;
+  assert.equal(f.timers.size,0);
+  assert.deepEqual(f.tracks[0].cues.map(c=>c.text),["Right video"]);
+});
+test("a preparation error stays local, stops the timer and allows a new capture",async()=>{
+  const f=fixture({encodeError:true}),q=f.node;
+  await f.capture();await q("send").onclick({isTrusted:true});
+  assert.equal(f.calls.some(m=>m.type==="recognize"),false);
+  assert.equal(q("translation").hidden,true);assert.equal(f.timers.size,0);
+  assert.equal(q("capture").disabled,false);
+  assert.match(q("status").textContent,/Could not prepare this clip. Nothing was sent/);
+});
+test("empty results, quota errors and incomplete jobs keep earlier subtitles and ranges",async()=>{
+  const f=fixture(),q=f.node;
+  async function send(result){
+    await f.capture();
+    const work=q("send").onclick({isTrusted:true});await f.tick();
+    const {requestId}=f.calls.filter(m=>m.type==="recognize").at(-1);
+    f.progress({requestId,stage:"sending",sequence:1});
+    f.finish(result);await work;
+    assert.equal(q("translation").hidden,true);assert.equal(f.timers.size,0);
+  }
+  await send({ok:true,segments:[{start:0,end:1,text:"Keep me"}]});
+  const ranges=q("progress-label").textContent;
+  for(const [result,match] of [
+    [{ok:true,segments:[]},/no usable timed subtitles/],
+    [{ok:false,error:"Sign-Speak reported a credit, quota, or rate limit."},/quota/],
+    [{ok:false,error:"The translation is still pending. It may still complete and use quota."},/still pending/]
+  ]){
+    await send(result);
+    assert.equal(q("status").dataset.tone,"error");
+    assert.match(q("status").textContent,match);
+    assert.match(q("status").textContent,/Earlier subtitles are unchanged/);
+    assert.deepEqual(f.tracks[0].cues.map(c=>c.text),["Keep me"]);
+    assert.equal(q("progress-label").textContent,ranges);
+    assert.equal(q("export").disabled,false);
+  }
+  assert.equal(f.calls.filter(m=>m.type==="recognize").length,4);
+});
+test("closing the panel keeps a pending job and its first failure visible on return",async()=>{
+  const f=fixture(),q=f.node;
+  await f.capture();
+  const done=q("send").onclick({isTrusted:true});await f.tick();
+  q("close").onclick();
+  f.finish({ok:false,error:"The translation is still pending. It may still complete and use quota."});
+  await done;
+  f.toggle();await f.tick();
+  assert.match(q("status").textContent,/may still complete and use quota/);
+  assert.equal(f.timers.size,0);assert.equal(q("capture").disabled,false);
+  assert.equal(f.calls.filter(m=>m.type==="recognize").length,1);
 });

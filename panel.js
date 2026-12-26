@@ -103,6 +103,25 @@ globalThis.SignSidePanelUI = function (root) {
     border-radius:2px 7px 7px 2px;background:#302c26;padding:8px 10px}
   #storage-status {color:var(--mint);font-size:12px}
   #work:has(#review:not([hidden])) #storage-status:not(.warning) {display:none}
+  #translation {margin-top:15px;border:1px solid #37645e;border-radius:12px;
+    background:var(--deep);padding:14px;display:grid;gap:12px}
+  .job-meta,.job-status {display:flex;align-items:center;gap:10px}
+  .job-meta {flex-wrap:wrap;justify-content:space-between;gap:4px 10px;
+    color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}
+  .job-meta strong {color:var(--mint);font-weight:640}
+  .job-status {font-size:17px;font-weight:665;line-height:1.3;letter-spacing:-.02em}
+  .spinner {flex:none;width:23px;height:23px;border:3px solid #345653;
+    border-top-color:var(--mint);border-right-color:var(--mint);border-radius:50%;
+    animation:turn .95s linear infinite}
+  @keyframes turn {to {transform:rotate(1turn)}}
+  @media (prefers-reduced-motion:reduce) {.spinner {animation:none}}
+  @media (forced-colors:active) {.spinner {border-color:CanvasText;border-top-color:Highlight}}
+  #job-elapsed {margin-left:auto;color:var(--mint);font-size:14px;font-weight:620;
+    letter-spacing:0;font-variant-numeric:tabular-nums}
+  #job-notice {border-top:1px solid var(--line);padding-top:10px;font-size:13px;color:var(--muted)}
+  #work:has(#translation:not([hidden])) #storage-status:not(.warning) {display:none}
+  #status[data-tone=success] {color:var(--mint);border-left:3px solid var(--mint);
+    background:#163730;padding:8px 10px;border-radius:2px 7px 7px 2px;font-weight:590}
   #retry-save {margin-top:8px}
   h3 {font-size:17px;font-weight:680;letter-spacing:-.025em}
   label {display:block;font-size:13px;font-weight:600}
@@ -218,7 +237,7 @@ globalThis.SignSidePanelUI = function (root) {
       ${captureIcon}<span id="capture-title">Capture</span>
     </button>
     <button id="tab-draft" role="tab" aria-selected="false" aria-controls="draft-panel" tabindex="-1">
-      ${captionIcon}Draft<span id="count" hidden></span>
+      ${captionIcon}Subtitles<span id="count" hidden></span>
     </button>
   </div>
 
@@ -244,6 +263,15 @@ globalThis.SignSidePanelUI = function (root) {
       <p id="storage-status" role="status" aria-atomic="true"></p>
       <button id="retry-save" hidden>Retry local save</button>
       <div id="capture-panel" role="tabpanel" aria-labelledby="tab-capture">
+        <section id="translation" aria-label="Translation progress" hidden>
+          <div class="job-meta"><strong>Sign-Speak IRIS 5</strong><span id="job-source"></span></div>
+          <div class="job-status">
+            <span class="spinner" aria-hidden="true"></span>
+            <p id="job-phase" role="status" aria-live="polite" aria-atomic="true"></p>
+            <span id="job-elapsed" role="timer" aria-label="Elapsed time" aria-live="off"></span>
+          </div>
+          <p id="job-notice">Closing this panel won’t cancel a submitted request. Credits may apply.</p>
+        </section>
         <div id="capture-view">
           <p id="intro"></p>
           <div id="debug-row" hidden>
@@ -277,7 +305,7 @@ globalThis.SignSidePanelUI = function (root) {
 
       <div id="draft-panel" role="tabpanel" aria-labelledby="tab-draft" hidden>
         <section id="empty-draft">
-          <h3>No captions yet</h3>
+          <h3>No subtitles yet</h3>
           <p>Start with a short segment in Capture. You can edit the wording here, replay each caption and export an SRT.</p>
           <div id="restore-row"><button id="restore">Restore saved captions</button></div>
           <small>You can open a saved draft without an API key.</small>
@@ -368,19 +396,19 @@ globalThis.SignSidePanelUI = function (root) {
     panel.dataset.draft = String(hasDraft);
     panel.dataset.key = keyConfigured ? "ready" : "unset";
     q("settings").title = q("key-status").textContent;
-    q("close").title = prepared ? "Close and discard private preview" : "Close SignSide";
+    q("close").title = sending ? "Close panel and keep waiting for translation" : prepared ? "Close and discard private preview" : "Close SignSide";
     q("close").setAttribute?.("aria-label", q("close").title);
     q("count").hidden = !hasDraft;
     q("count").textContent = String(count);
     tab("draft").setAttribute?.("aria-label", hasDraft ?
-      "Draft, " + count + (count === 1 ? " caption" : " captions") : "Draft");
+      "Subtitles, " + count + (count === 1 ? " draft caption" : " draft captions") : "Subtitles");
     q("empty-draft").hidden = hasDraft;
     const needsKey = !debug && keyConfigured === false;
     q("intro").hidden = (hasDraft && !needsKey) || recording || (debug && q("mode").value === "demo");
     q("intro").textContent = needsKey
       ? "Set your API key to capture a clip and preview it privately before sending. You can review saved drafts without a key."
       : "Move the video to the first sign. Capture a short clip, then check the private preview before sending.";
-    q("capture-title").textContent = sending ? "Sending" : prepared ? "Preview" : "Capture";
+    q("capture-title").textContent = sending ? "Translation" : prepared ? "Preview" : "Capture";
     q("capture-view").hidden = !!previewing();
     q("player").hidden = !!previewing();
     tab("draft").disabled = !!(recording || previewing());

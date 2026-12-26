@@ -10,7 +10,7 @@ q("debug-row").hidden=!debug;
 if(!debug)q("mode").value="live";
 document.documentElement.append(host);
 let prepared=null,url=null,captureAbort=null,busy=false,active=null,track=null,installed=[],detach=null,replayEnd=null;
-let stopWatching=null,session=null,ranges=[],isDemo=false,editControls=[],sending=false;
+let stopWatching=null,session=null,ranges=[],isDemo=false,editControls=[],sending=null;
 let captionHost=null,captionText=null,keyConfigured=null,awaitingVideo=false;
 function say(text,tone=""){
   q("status").dataset.tone=tone;
@@ -112,7 +112,7 @@ q("jump").onclick=()=>{
   }
 };
 function syncUI(){
-  ui.sync({busy,recording:!!captureAbort&&!q("cancel").hidden,sending,prepared:!!prepared,
+  ui.sync({busy,recording:!!captureAbort&&!q("cancel").hidden,sending:!!sending,prepared:!!prepared,
     hasDraft:!!installed.length,count:installed.length,keyConfigured,debug});
   refreshTimeline();
 }
@@ -229,6 +229,7 @@ function clear(){
 function stopSession(){
   if(captureAbort)captureAbort.abort();
   stopWatching?.();stopWatching=null;session=null;
+  if(sending)finishTranslation(sending);
 }
 function close(){
   ui.close();captureAbort?.abort();dispose();
@@ -246,8 +247,10 @@ function watchSource(video){
   session=state;
   function invalidate(){
     if(session!==state)return;
+    const submitted=sending?.submitted;
     stopSession();dispose();clear();
-    say("Video changed. Any unsent clip was discarded. Restore saved captions or capture the new video.");
+    if(submitted)say("Video changed. The previous translation may still finish and use credits. Check usage before sending again.","error");
+    else say("Video changed. Any unsent clip was discarded. Restore saved captions or capture the new video.");
   }
   function check(){if(!stillOriginal(state))invalidate();}
   const obs=new MutationObserver(records=>{
@@ -317,7 +320,11 @@ function discoverVideo(){
 globalThis.SignSidePanel={toggle(){
   if(host.style.display!=="none"){close();return;}
   host.style.display="block";ui.open();syncUI();void refreshKeyStatus();
-  if(!busy&&!installed.length){say("");void restoreCurrent(mode(),true);}
+  if(!busy&&!installed.length){
+    // A first translation can fail while the panel is closed.
+    if(!session||!stillOriginal(session))say("");
+    void restoreCurrent(mode(),true);
+  }
 }};
 function lock(on){
   busy=on;q("mode").disabled=on;q("duration").disabled=on;q("custom-duration").disabled=on;
@@ -501,7 +508,7 @@ function add(clip,list,demo){
   const end=clip.offset+clip.duration;
   if(core.overlaps(ranges,clip.offset,end))throw Error("This clip overlaps an existing capture. Earlier captions were kept.");
   install(clip.video,[{start:clip.offset,end}],list,demo);
-  say(demo?"Offline demo: sample captions added.":list.length+(list.length===1?" draft caption added.":" draft captions added."));
+  say(demo?"Offline demo: sample captions added.":list.length+(list.length===1?" draft subtitle added.":" draft subtitles added."),"success");
 }
 function install(video,segments,list,demo){
   if(!track){
@@ -547,7 +554,7 @@ async function replayRange(start,end){
   try{active.currentTime=start;replayEnd=end;q("results").dataset.replaying="yes";await active.play();}
   catch(e){q("results").dataset.replaying="no";say("Could not replay: "+e.message)}
 }
-function base64(blob){return new Promise((resolve,reject)=>{const r=new FileReader();r.onerror=()=>reject(Error("Could not encode the clip."));r.onload=()=>resolve(String(r.result).split(",")[1]);r.readAsDataURL(blob)})}
+function base64(blob){return new Promise((resolve,reject)=>{const r=new FileReader();r.onerror=()=>reject(Error("Could not prepare this clip. Nothing was sent."));r.onload=()=>resolve(String(r.result).split(",")[1]);r.readAsDataURL(blob)})}
 q("capture").onclick=async()=>{
   if(busy||prepared)return;
   dispose();const live=mode()==="live";lock(true);
@@ -624,6 +631,56 @@ function clipStillFits(clip){
   return Number.isFinite(video.duration)&&Math.abs(video.duration-sourceDuration)<.5&&
     offset+duration<=video.duration+.001&&!core.overlaps(ranges,offset,offset+duration);
 }
+// Request numbers are scoped to this injected document. They never leave
+// the extension or carry a provider job ID, clip, key or source URL.
+let requestSequence=0;
+const phases={
+  preparing:"Preparing clip…",
+  sending:"Sending to Sign-Speak…",
+  queued:"Waiting in queue…",
+  in_progress:"Translating clip…"
+};
+function showPhase(job,phase){
+  if(job.phase===phase)return;
+  job.phase=phase;
+  q("job-phase").textContent=phases[phase];
+}
+chrome.runtime.onMessage.addListener((message,sender)=>{
+  const job=sending;
+  if(sender.id!==chrome.runtime.id||sender.tab||message?.type!=="translation-progress"||
+    !job?.submitted||job.settled||message.requestId!==job.id||!stillOriginal(job.state))return;
+  if(!["sending","queued","in_progress"].includes(message.stage))return;
+  if(!Number.isSafeInteger(message.sequence)||message.sequence<=job.sequence)return;
+  job.sequence=message.sequence;
+  showPhase(job,message.stage);
+});
+function startTranslation(state){
+  const job={state,id:++requestSequence,sequence:0,started:performance.now()};
+  sending=job;
+  say("");lock(true);
+  q("job-source").textContent=q("clip-info").textContent;
+  q("translation").hidden=false;
+  showPhase(job,"preparing");
+  const tick=()=>{
+    if(sending===job&&!job.settled&&host.style.display!=="none")
+      q("job-elapsed").textContent=core.clock((performance.now()-job.started)/1000);
+  };
+  tick();job.timer=setInterval(tick,1000);
+  return job;
+}
+function stopActivity(job){
+  if(job.settled)return;
+  job.settled=true;
+  clearInterval(job.timer);
+  q("translation").hidden=true;
+  q("job-phase").textContent="";
+}
+function finishTranslation(job){
+  if(sending!==job)return;
+  stopActivity(job);
+  sending=null;
+  lock(false);
+}
 q("send").onclick=async event=>{
   if(event?.isTrusted!==true||busy||!prepared||q("send").disabled)return;
   const state=session;
@@ -632,25 +689,37 @@ q("send").onclick=async event=>{
     dispose();say("Video duration or draft ranges changed. Capture again. Nothing was sent.","error");return;
   }
   let added=false;
-  sending=true;lock(true);q("send").disabled=true;
+  const job=startTranslation(state);
   let {blob,...meta}=prepared;
   dispose();
   try{
     let data=await base64(blob);
     blob=null;
-    if(!stillOriginal(state))return;
-    if(!clipStillFits(meta))
-      throw Error("The video changed while preparing the clip. Nothing was sent.");
-    say("Waiting for Sign-Speak’s timed captions. No automatic resubmission.");
-    const pending=request({type:"recognize",data,confirmed:true});
+    if(sending!==job||!stillOriginal(state))return;
+    if(!clipStillFits(meta))throw Error("The video changed while preparing the clip. Nothing was sent.");
+    job.submitted=true;
+    const pending=request({type:"recognize",requestId:job.id,data,confirmed:true});
     data=null;
     const result=await pending;
-    if(!stillOriginal(state))return;
+    if(sending!==job||!stillOriginal(state))return;
+    stopActivity(job);
     if(!clipStillFits(meta))
       throw Error("The video length or draft changed during translation. The result could not be applied. Check usage before sending again.");
-    add(meta,core.cues(result,meta.offset,meta.duration),false);added=true;await persistDraft(state);
-  }catch(e){if(stillOriginal(state))say(e.message||"Sign-Speak request failed.","error");}
-  finally{sending=false;lock(false);if(added&&stillOriginal(state))ui.show("draft");}
+    const subtitles=core.cues(result,meta.offset,meta.duration);
+    if(!subtitles.length)throw Error("Sign-Speak returned no usable timed subtitles. Check usage before sending again.");
+    add(meta,subtitles,false);added=true;await persistDraft(state);
+  }catch(e){
+    if(sending!==job||!stillOriginal(state))return;
+    const reason=e.message||"Sign-Speak request failed.";
+    const kept=installed.length?" Earlier subtitles are unchanged.":"";
+    say(reason+kept,"error");
+  }finally{
+    // A source change may already have started another request.
+    if(sending===job){
+      finishTranslation(job);
+      if(added&&stillOriginal(state))ui.show("draft");
+    }
+  }
 };
 q("caption-position").onchange=()=>{if(track)for(const cue of Array.from(track.cues??[]))positionCue(cue);syncCaptionDisplay();};
 q("caption-display").onchange=syncCaptionDisplay;

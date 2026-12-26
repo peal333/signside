@@ -41,7 +41,7 @@ test("tabs have one keyboard stop, return focus, and keep navigation separate fr
   assert.equal(q("tab-draft").tabIndex,0);assert.equal(q("tab-capture").tabIndex,-1);
   assert.equal(q("draft-panel").hidden,false);assert.equal(q("empty-draft").hidden,false);
   sync({hasDraft:true,count:8});
-  assert.equal(q("tab-draft").attributes["aria-label"],"Draft, 8 captions");
+  assert.equal(q("tab-draft").attributes["aria-label"],"Subtitles, 8 draft captions");
   assert.equal(q("empty-draft").hidden,true);
   press("Home");assert.equal(root.activeElement.id,"tab-capture");
   press("End");assert.equal(root.activeElement.id,"tab-draft");
@@ -77,4 +77,20 @@ test("panel markup has unique IDs and accessible names reference real elements",
   }
   assert.match(html,/id="timeline" role="img"/);
   assert.match(html,/id="send" aria-describedby="send-notice clip-info" disabled/);
+});
+
+test("translation announces stages without timer ticks and keeps keyboard focus on a safe tab",()=>{
+  const {q,root,sync,press}=mount();
+  assert.equal(q("tab-draft").attributes["aria-label"],"Subtitles");
+  assert.match(root.innerHTML,/id="job-phase" role="status" aria-live="polite" aria-atomic="true"/);
+  assert.match(root.innerHTML,/id="job-elapsed" role="timer" aria-label="Elapsed time" aria-live="off"/);
+  assert.match(root.innerHTML,/prefers-reduced-motion:reduce[^}]+animation:none/);
+  q("send").focus();sync({busy:true,sending:true});
+  assert.equal(q("capture-title").textContent,"Translation");
+  assert.equal(root.activeElement.id,"tab-capture");
+  assert.match(q("close").attributes["aria-label"],/keep waiting/);
+  press("End");assert.equal(root.activeElement.id,"tab-capture");
+  sync({hasDraft:true,count:1});press("ArrowRight");
+  assert.equal(root.activeElement.id,"tab-draft");
+  assert.equal(q("tab-draft").attributes["aria-label"],"Subtitles, 1 draft caption");
 });

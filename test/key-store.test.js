@@ -53,7 +53,11 @@ test("reject invalid keys and fail closed if access cannot be restricted",async(
 test("worker accepts key changes only from options and returns no key to content",async()=>{
   const storage=mock();
   let listener;
+  const notices=[];
   globalThis.chrome={
+    tabs:{async sendMessage(tabId,message,options){
+      notices.push({tabId,message,options});throw Error("Document closed");
+    }},
     storage,
     action:{onClicked:{addListener(){}}},
     runtime:{id:"fake-extension",getURL:path=>"chrome-extension://fake-extension/"+path,
@@ -61,7 +65,7 @@ test("worker accepts key changes only from options and returns no key to content
   };
   await import("../worker.js");
   const options={id:"fake-extension",url:"chrome-extension://fake-extension/options.html"};
-  const page={id:"fake-extension",tab:{id:7},frameId:0,url:"http://127.0.0.1/"};
+  const page={id:"fake-extension",tab:{id:7},documentId:"doc-A",frameId:0,url:"http://127.0.0.1/"};
   const call=(m,s)=>new Promise((resolve,reject)=>{if(!listener(m,s,resolve))reject(Error("Not accepted"));});
   assert.equal(listener({type:"set-key",key:dummy,remember:true},page,()=>{}),false);
   assert.deepEqual(await call({type:"has-key"},options),{ok:true,available:false,remember:true});
@@ -75,9 +79,11 @@ test("worker accepts key changes only from options and returns no key to content
     return new Response(JSON.stringify({id:"slrtx_fixture",object:"sign.translation",status:"completed",segments:[{start:0,end:1,text:"test"}]}),{status:202});
   };
   try{
-    assert.equal((await call({type:"recognize",confirmed:true,data:"A".repeat(12000000)},page)).ok,true);
+    assert.equal((await call({type:"recognize",confirmed:true,requestId:17,data:"A".repeat(12000000)},page)).ok,true);
     assert.equal((await call({type:"recognize",confirmed:true,data:"A".repeat(26666672)},page)).ok,false);
     assert.equal(requestCount,1);
+    assert.deepEqual(notices,[{tabId:7,options:{documentId:"doc-A"},
+      message:{type:"translation-progress",requestId:17,stage:"sending",sequence:1}}]);
   }finally{globalThis.fetch=originalFetch;}
 
   assert.deepEqual(await call({type:"set-key",key:"",remember:false},options),{ok:true});

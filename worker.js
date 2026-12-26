@@ -16,6 +16,17 @@ chrome.action.onClicked.addListener(async tab=>{
 });
 function trustedOptions(sender){return sender.url===chrome.runtime.getURL("options.html");}
 function onPage(sender){return sender.tab?.id!=null&&sender.frameId===0&&/^https?:/.test(sender.url??"");}
+// A notification is best-effort. Navigating away must never interrupt or
+// repeat the existing provider request. Target only the initiating document.
+function reportStages(sender,requestId){
+  if(!sender.documentId||!Number.isSafeInteger(requestId)||requestId<1)return;
+  const tabId=sender.tab.id,documentId=sender.documentId;
+  let sequence=0;
+  return stage=>{
+    const message={type:"translation-progress",requestId,stage,sequence:++sequence};
+    chrome.tabs.sendMessage(tabId,message,{documentId}).catch(()=>{});
+  };
+}
 chrome.runtime.onMessage.addListener((m,s,reply)=>{
   if(s.id!==chrome.runtime.id||!m?.type) return false;
   if(!((onPage(s)&&["has-key","options","recognize","draft-load","draft-save","draft-delete"].includes(m.type))||(trustedOptions(s)&&["has-key","set-key","clear-key"].includes(m.type)))) return false;
@@ -36,7 +47,7 @@ chrome.runtime.onMessage.addListener((m,s,reply)=>{
     if(!apiKey)throw Error("Set a publishable key in SignSide options before sending.");
     if(m.confirmed!==true||typeof m.data!=="string"||m.data.length<32||m.data.length>Math.ceil(globalThis.SignSideCore.maxClipBytes/3)*4||!/^[A-Za-z0-9+/]+={0,2}$/.test(m.data))throw Error("Invalid clip or missing confirmation.");
     const payload=m.data; m.data=null;
-    return await recognize({key:apiKey,payload,signal:AbortSignal.timeout(180000)});
+    return await recognize({key:apiKey,payload,signal:AbortSignal.timeout(180000),onStage:reportStages(s,m.requestId)});
   })().then(result=>reply({ok:true,...result}), e=>reply({ok:false,error:e.message||"Unexpected extension error."}));
   return true;
 });

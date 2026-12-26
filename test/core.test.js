@@ -53,7 +53,7 @@ test("bounded polling; no retry on failed job; no key types other than publishab
   const calls=[];
   await assert.rejects(recognize({key:"x",payload:"x",wait:async()=>{},pollLimit:2,request:async(u,o)=>{calls.push(o.method);return json(job("queued"),o.method==="POST"?202:200);}}),/still pending/);
   assert.deepEqual(calls,["POST","GET","GET"]);
-  await assert.rejects(recognize({key:"x",payload:"x",wait:async()=>{},request:async(u,o)=>o.method==="POST"?json(job("queued"),202):json(job("failed"))}),/was failed/);
+  await assert.rejects(recognize({key:"x",payload:"x",wait:async()=>{},request:async(u,o)=>o.method==="POST"?json(job("queued"),202):json(job("failed"))}),/translation failed/);
   assert(isPublishableKey("s8k_pk_example-1"));
   for(const key of ["s8k_sk_x","s8k_admin_x","s8k_pk_a\nb","legacy"])assert.equal(isPublishableKey(key),false);
 });
@@ -91,4 +91,47 @@ test("earliest usable gap respects tiny holes, seekable windows and the final tw
   assert.equal(c.nextGap(c.draftTimeline([{start:0,end:5}],6.999)),null);
   assert.deepEqual(c.nextGap(c.draftTimeline([{start:0,end:5}],7)),{start:5,end:7});
   assert.deepEqual(c.nextGap(c.draftTimeline([],90)),{start:0,end:90});
+});
+
+test("report only confirmed stage changes, without additional polls or provider details",async()=>{
+  const states=["queued","queued","in_progress","in_progress","completed"],events=[];
+  const response=await recognize({key:"x",payload:"x",wait:async()=>{},
+    onStage:stage=>events.push(stage),
+    request:async(u,o)=>{
+      events.push(o.method);
+      return json(job(states.shift(),{segments:[],private_detail:"ignored"}),o.method==="POST"?202:200);
+    }});
+  assert.deepEqual(events,["sending","POST","queued","GET","GET","in_progress","GET","GET"]);
+  assert.deepEqual(response,{segments:[]});
+});
+test("never report progress for a mismatched job or include response details on failure",async()=>{
+  for(const [next,expected] of [
+    [job("in_progress",{id:"slrtx_wrong"}),/different job/],
+    [job("canceled"),/was canceled/],
+    [job("failed"),/translation failed/],
+    [job("unknown_private_status"),/unknown job status/]
+  ]){
+    const stages=[],methods=[];
+    await assert.rejects(recognize({key:"x",payload:"x",wait:async()=>{},onStage:s=>stages.push(s),
+      request:async(u,o)=>{
+        methods.push(o.method);
+        return o.method==="POST"?json(job("queued"),202):json({...next,error:"private_detail"});
+      }}),error=>{
+        assert.match(error.message,expected);
+        assert.match(error.message,/Check usage/);
+        assert.doesNotMatch(error.message,/slrtx_|private/);
+        return true;
+      });
+    assert.deepEqual(stages,["sending","queued"]);
+    assert.deepEqual(methods,["POST","GET"]);
+  }
+});
+test("an unavailable listener cannot cause a resend, extra poll or false completion on timeout",async()=>{
+  const controller=new AbortController(),methods=[],stages=[];
+  await assert.rejects(recognize({key:"x",payload:"x",signal:controller.signal,
+    onStage:stage=>{stages.push(stage);throw Error("listener closed");},
+    wait:async()=>controller.abort(),
+    request:async(u,o)=>{methods.push(o.method);return json(job("in_progress"),202);}
+  }),/may still complete and use quota/);
+  assert.deepEqual(methods,["POST"]);assert.deepEqual(stages,["sending","in_progress"]);
 });
