@@ -38,6 +38,17 @@ test("one versioned inline upload, then poll same ID until timed result",async()
   assert.deepEqual(calls,["POST","GET","GET"]);
   assert.deepEqual(q,{segments:[{start:0,end:1,text:"Hello"}]});
 });
+test("a completed translation preserves every timed segment through SRT export beyond 80 cues",async()=>{
+  const segments=Array.from({length:90},(_,i)=>({start:i,end:i+1,text:"Caption "+(i+1)}));
+  const result=await recognize({key:"fake",payload:"AAAB",request:async()=>json(job("completed",{
+    segments:[null,...segments.map(segment=>({...segment,extra:"ignored"}))]
+  }),202)});
+  assert.equal(result.segments.length,90);
+  assert.deepEqual(result.segments,segments);
+  const srt=c.srt(c.cues(result,12,90));
+  assert.equal(srt.trim().split("\n\n").length,90);
+  assert.match(srt,/90\n00:01:41,000 --> 00:01:42,000\nCaption 90\n$/);
+});
 test("no second upload on any initial HTTP failure",async()=>{
   for(const [status,match] of [[401,/did not accept/],[402,/credit/],[403,/did not accept/],[429,/rate limit/],[503,/HTTP 503/]]){
     let calls=0;

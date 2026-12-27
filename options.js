@@ -1,10 +1,36 @@
 const b=id=>document.getElementById(id),show=t=>b("status").textContent=t;
 async function call(m){const r=await chrome.runtime.sendMessage(m);if(!r?.ok)throw Error(r?.error||"Extension could not respond.");return r;}
-async function status(){const r=await call({type:"has-key"});b("remember").checked=r.remember;show(r.available?(r.remember?"API key remembered on this device.":"API key set for this session."):"No API key configured. Add a publishable key to translate clips.");}
-b("save").onclick=async()=>{try{await call({type:"set-key",key:b("key").value,remember:b("remember").checked});b("key").value="";await status();}catch(e){show(e.message)}};
-b("clear").onclick=async()=>{try{await call({type:"clear-key"});b("key").value="";await status();}catch(e){show(e.message)}};
+const keyInput=b("key"),remember=b("remember"),save=b("save"),forget=b("clear");
+let preferenceLoaded=false;
+async function syncKeySettings(change){
+  // Never submit the checkbox's initial state or overwrite edits with a late reply.
+  keyInput.disabled=remember.disabled=save.disabled=forget.disabled=true;
+  try{
+    if(change){
+      await call(change);
+      keyInput.value="";
+      preferenceLoaded=false;
+    }
+    const r=await call({type:"has-key"});
+    if(typeof r.remember!=="boolean")throw Error("Could not load the key storage preference.");
+    remember.checked=r.remember;
+    preferenceLoaded=true;
+    show(r.available?(r.remember?"API key remembered on this device.":"API key set for this session."):"No API key configured. Add a publishable key to translate clips.");
+  }catch(e){
+    show(preferenceLoaded?e.message:e.message+" Reopen Settings to try again.");
+  }finally{
+    keyInput.disabled=remember.disabled=save.disabled=!preferenceLoaded;
+    forget.disabled=false;
+  }
+}
+save.onclick=()=>{
+  if(!save.disabled)return syncKeySettings({type:"set-key",key:keyInput.value,remember:remember.checked});
+};
+forget.onclick=()=>{
+  if(!forget.disabled)return syncKeySettings({type:"clear-key"});
+};
 b("debug-note").hidden=!globalThis.SignSideCore.debugOffline;
-status().catch(e=>show(e.message));
+void syncKeySettings();
 
 // A model-only change never reads, writes, or moves a key.
 const {recognitionModels,defaultModel,isRecognitionModel}=globalThis.SignSideCore;

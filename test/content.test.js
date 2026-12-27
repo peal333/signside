@@ -17,7 +17,17 @@ function fixture({draft=null,mode="live",href="https://site.test/a",duration=55,
   const player=Object.assign(new EventTarget(),{clientWidth:720,clientHeight:400,readyState:4,videoWidth:720,videoHeight:400,playbackRate:1,paused:true,isConnected:true,currentSrc:"https://site.test/a.mp4",currentTime:12,duration,ended:false,muted:false,
     getBoundingClientRect(){return {width:720,height:400,left:0,top:0,right:720,bottom:400};},
     play(){this.paused=false;return Promise.resolve();},pause(){this.paused=true;this.dispatchEvent(new Event("pause"));},contains(){return false;},
-    addTextTrack(){const t={cues:[],addCue(c){this.cues.push(c)},removeCue(c){this.cues=this.cues.filter(x=>x!==c)}};tracks.push(t);return t;}
+    addTextTrack(){
+      const cues=[];
+      const track={
+        mode:"hidden",
+        // Chrome keeps the cues but hides the list while the track is disabled.
+        get cues(){return this.mode==="disabled"?null:cues;},
+        addCue(cue){cues.push(cue);},
+        removeCue(cue){const i=cues.indexOf(cue);assert.notEqual(i,-1);cues.splice(i,1);}
+      };
+      tracks.push(track);return track;
+    }
   });
   player.seekable={length:1,start:()=>0,end:()=>player.duration};
   const node=id=>{if(!nodes.has(id))nodes.set(id,element(id));return nodes.get(id);};
@@ -208,7 +218,31 @@ test("closing the panel preserves the draft but source navigation clears all cue
   const f=fixture();f.node("mode").value="demo";await f.capture();
   f.node("close").onclick();assert.equal(f.tracks[0].cues.length,3);
   f.player.currentSrc="https://site.test/b.mp4";f.player.dispatchEvent(new Event("emptied"));
+  assert.equal(f.tracks[0].mode,"disabled");f.tracks[0].mode="hidden";
   assert.equal(f.tracks[0].cues.length,0);assert.equal(f.node("results").hidden,true);
+});
+test("deleting a disabled subtitle track removes old cues before the same player restores another draft",async()=>{
+  let text="Deleted caption";
+  const f=fixture({debug:false,draft:m=>{
+    if(m.type==="draft-delete"){text=null;return {ok:true,supported:true,revision:"deleted"};}
+    assert.equal(m.type,"draft-load");
+    return {ok:true,supported:true,revision:"saved",draft:{
+      ranges:[{start:0,end:5}],cues:[{start:1,end:4,text}]
+    }};
+  }});
+  await f.tick();
+  const track=f.tracks[0];
+  assert.equal(track.cues[0].text,text);
+  track.mode="disabled";
+  assert.equal(track.cues,null);
+  await f.node("clear").onclick();await f.node("clear").onclick();
+  assert.equal(text,null);
+  assert.equal(track.mode,"disabled");
+  text="Replacement caption";
+  await f.node("restore").onclick();
+  assert.equal(f.tracks.length,1);
+  assert.deepEqual(track.cues.map(c=>c.text),[text]);
+  assert.equal(f.node("editors").children.length,1);
 });
 
 test("closing while recognition is in flight keeps the paid result for later review",async()=>{
@@ -322,6 +356,32 @@ test("paid draft and edits persist, restore without recognition/key, and delete 
   assert.equal(reopened.calls.length,0);reopened.node("export").onclick();assert.match(await reopened.downloads[0].blob.text(),/Edited paid caption/);
   await reopened.node("clear").onclick();assert(saved);await reopened.node("clear").onclick();assert.equal(saved,null);
   const afterDelete=fixture({draft:storage});await afterDelete.tick();assert.equal(afterDelete.tracks.length,0);
+});
+test("a refused delete after a duration change keeps the draft exportable and requires fresh confirmation",async()=>{
+  const f=fixture({debug:false,draft:m=>{
+    if(m.type==="draft-load")return savedRanges([{start:0,end:6}])(m);
+    assert.equal(m.type,"draft-delete");
+    assert.equal(m.revision,"test");
+    return m.duration===55?{ok:true,supported:true,revision:"deleted"}:{ok:true,supported:false,incompatible:true};
+  }});
+  await f.tick();
+  f.player.duration=60;f.player.dispatchEvent(new Event("durationchange"));
+  await f.node("clear").onclick();await f.node("clear").onclick();
+  assert.match(f.node("storage-status").textContent,/could not delete.*duration/i);
+  assert.doesNotMatch(f.node("status").textContent,/cleared|confirm delete/i);
+  assert.equal(f.node("clear").dataset.confirm,"");
+  assert.equal(f.node("clear").disabled,false);
+  assert.equal(f.node("editors").children.length,1);
+  assert.equal(f.tracks[0].cues[0].text,"Sample 0");
+  f.node("export").onclick();
+  assert.match(await f.downloads[0].blob.text(),/Sample 0/);
+  f.player.duration=55;f.player.dispatchEvent(new Event("durationchange"));
+  await f.node("clear").onclick();
+  assert.equal(f.draftCalls.filter(m=>m.type==="draft-delete").length,1);
+  await f.node("clear").onclick();
+  assert.equal(f.draftCalls.filter(m=>m.type==="draft-delete").length,2);
+  assert.equal(f.node("editors").children.length,0);
+  assert.match(f.node("status").textContent,/cleared/i);
 });
 test("late restore cannot attach paid captions to a replaced source",async()=>{
   let finish;const f=fixture({draft:()=>new Promise(resolve=>{finish=resolve;})});
@@ -576,6 +636,50 @@ test("a paused start cannot silently move between Capture and recorder startup",
   assert.equal(f.node("review").hidden,true);
   assert.match(f.node("status").textContent,/playhead moved/);
   assert.equal(f.stopped(),0);assert.equal(f.calls.filter(m=>m.type==="recognize").length,0);
+});
+test("a paused frame cannot move during the draft lookup after Clear, even before a seek event",async()=>{
+  let deleted=false,resolveLoad;
+  const f=fixture({debug:false,draft:m=>{
+    if(m.type==="draft-delete"){deleted=true;return {ok:true,supported:true,revision:"deleted"};}
+    if(!deleted)return savedRanges([{start:0,end:6}])(m);
+    return new Promise(resolve=>{resolveLoad=resolve;});
+  }});
+  await f.tick();
+  await f.node("clear").onclick();await f.node("clear").onclick();
+  const work=f.node("capture").onclick();
+  assert.equal(typeof resolveLoad,"function");
+  f.player.currentTime=24;
+  resolveLoad({ok:true,supported:true,draft:null,revision:"deleted"});
+  await f.tick();
+  if(!f.player.paused)f.node("cancel").onclick();
+  await work;
+  assert.match(f.node("status").textContent,/playhead moved/);
+  assert.equal(f.stopped(),0);
+  assert.equal(f.node("capture").disabled,false);
+  assert.equal(f.node("review").hidden,true);
+  assert.equal(f.calls.some(m=>m.type==="recognize"),false);
+  await f.capture();
+  assert.equal(f.node("clip-info").textContent,"Source 0:24 – 0:30");
+});
+test("capture setup allows normal playback but rejects a completed seek while checking settings",async()=>{
+  const f=fixture({debug:false});await f.tick();
+  f.player.paused=false;
+  const first=f.node("capture").onclick();
+  f.player.currentTime=24;
+  f.player.dispatchEvent(new Event("seeking"));f.player.dispatchEvent(new Event("seeked"));
+  await f.tick();
+  if(!f.node("cancel").hidden)f.node("cancel").onclick();
+  await first;
+  assert.match(f.node("status").textContent,/playhead moved/);
+  assert.equal(f.stopped(),0);
+  assert.equal(f.player.paused,false);
+  const retry=f.node("capture").onclick();
+  f.player.currentTime+=.04;f.player.dispatchEvent(new Event("timeupdate"));
+  await f.tick();
+  assert.equal(f.node("cancel").hidden,false);
+  f.node("cancel").onclick();await retry;
+  assert.equal(f.stopped(),1);
+  assert.equal(f.calls.some(m=>m.type==="recognize"),false);
 });
 
 test("a result for a different duration cannot install stale ranges after a confirmed request",async()=>{

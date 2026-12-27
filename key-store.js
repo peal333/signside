@@ -31,16 +31,16 @@ export function createKeyStore(storage) {
       const {key:existing}=await current();
       const key=input||existing;
       if(key&&!isPublishableKey(key))throw Error("Use a capped Sign-Speak publishable key (s8k_pk_…). Never enter a secret or admin key in the browser.");
+      // A failed destination write must leave the original key available for retry.
       if(remember){
-        await storage.session.remove("apiKey");
         if(key) await storage.local.set({apiKey:key,rememberKey:true});
         else {await storage.local.remove("apiKey");await storage.local.set({rememberKey:true});}
+        await storage.session.remove("apiKey");
       }else{
-        // Remove the disk copy even if the subsequent write fails.
-        await storage.local.remove("apiKey");
-        await storage.local.set({rememberKey:false});
         if(key)await storage.session.set({apiKey:key});
         else await storage.session.remove("apiKey");
+        await storage.local.remove("apiKey");
+        await storage.local.set({rememberKey:false});
       }
     }),
     clear:()=>run(async()=>{

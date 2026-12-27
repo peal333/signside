@@ -338,7 +338,13 @@ function dispose(){prepared=null;q("review").hidden=true;q("send").disabled=true
 function clear(){
   if(detach)detach();detach=null;replayEnd=null;
   captionHost?.remove();captionHost=null;captionText=null;
-  if(track){for(const cue of Array.from(track.cues??[]))track.removeCue(cue);track.mode="disabled"}
+  if(track){
+    // Disabled tracks retain their cues but Chrome returns null for track.cues.
+    // Expose the list without rendering it before this player reuses the track.
+    track.mode="hidden";
+    for(const cue of Array.from(track.cues??[]))track.removeCue(cue);
+    track.mode="disabled";
+  }
   installed=[];ranges=[];editControls=[];active=null;track=null;
   if(session){session.limit=null;session.landing=null;}
   q("results").hidden=true;q("cue-list").hidden=true;q("editors").replaceChildren();q("clear").dataset.confirm="";q("clear").textContent="Clear captions";q("retry-save").hidden=true;storageStatus("");
@@ -362,7 +368,7 @@ function stillOriginal(state){
 }
 function watchSource(video){
   const state={video,source:video.currentSrc,srcObject:video.srcObject,href:location.href,
-    duration:video.duration,draft:null,landing:null,limit:null,needsRestore:false};
+    duration:video.duration,draft:null,landing:null,limit:null,needsRestore:false,seeks:0};
   session=state;
   function invalidate(){
     if(session!==state)return;
@@ -402,6 +408,7 @@ function watchSource(video){
         state.needsRestore=true;
       }
     }
+    if(event.type==="seeking")state.seeks++;
     if(event.type==="play"||event.type==="seeking"||state.limit?.start!==video.currentTime){
       state.limit=null;
       if(q("status").dataset.tone==="jump")say("");
@@ -686,12 +693,17 @@ q("capture").onclick=async()=>{
       stopWatching?.();stopWatching=null;session=null;clear();watchSource(v);
     }
     const state=session;
+    // Remember the selection before the first lookup. A playing video can
+    // advance normally, but an explicit seek invalidates either kind of start.
+    const pausedAt=v.paused?v.currentTime:null,seeks=state.seeks;
     if(!state.draft||state.draft.mode!==(live?"live":"demo")){
       try{await loadDraft(state,live?"live":"demo");}catch(e){storageStatus("Local captions could not be loaded. Export this draft before leaving.",true);state.draft={supported:false,mode:live?"live":"demo"};}
     }
     if(!stillOriginal(state)||controller.signal.aborted)return;
     if(state.needsRestore)throw Error("Video length changed. Wait for the draft to reload, then capture again.");
     function selection(){
+      if(state.seeks!==seeks||(pausedAt!==null&&(!v.paused||v.currentTime!==pausedAt)))
+        throw Error("The playhead moved. Check the start time and capture again.");
       checkStart(v);
       const limit=v.paused&&state.limit?.start===v.currentTime?state.limit:null;
       const end=Math.min(v.currentTime+duration,v.duration,limit?.end??Infinity);
@@ -701,7 +713,6 @@ q("capture").onclick=async()=>{
       return {seconds:end-v.currentTime,limit};
     }
     selection();
-    const pausedAt=v.paused?v.currentTime:null;
     // Pin the model once per live capture. Changing Settings while the
     // preview is open affects the next capture, even across tabs.
     let model;
@@ -712,9 +723,6 @@ q("capture").onclick=async()=>{
       model=preference.model;
     }
     if(!stillOriginal(state)||controller.signal.aborted)return;
-    // Loading a draft and checking the key can both yield while the player moves.
-    if(pausedAt!==null&&(!v.paused||v.currentTime!==pausedAt))
-      throw Error("The playhead moved. Check the start time and capture again.");
     const {seconds,limit}=selection();
     q("results").dataset.replaying="no";q("cancel").hidden=false;syncUI();
     const clip=await record(v,seconds,live,controller.signal,
@@ -868,8 +876,19 @@ q("clear").onclick=async()=>{
   if(d?.saved||d?.pending){
     if(q("clear").dataset.confirm!=="yes"){q("clear").dataset.confirm="yes";q("clear").textContent="Confirm delete";say("Click Confirm delete to remove the locally saved captions for this video. Downloaded SRT files are unaffected.","confirm-delete");return;}
     lock(true);
-    try{await d.tail;if(!stillOriginal(state))return;await request(draftMessage(state,"draft-delete",d.mode,{revision:d.revision}));}
-    catch(e){storageStatus("Could not delete saved captions. "+e.message,true);q("clear").dataset.confirm="";q("clear").textContent="Delete saved captions";return;}
+    try{
+      await d.tail;
+      if(!stillOriginal(state))return;
+      const result=await request(draftMessage(state,"draft-delete",d.mode,{revision:d.revision}));
+      if(result.supported!==true)throw Error(result.incompatible?
+        "The video duration changed. Return to the original video and try again.":
+        "This video can no longer be identified.");
+    }catch(e){
+      if(!stillOriginal(state))return;
+      say("");updateStorageLabel(state);
+      storageStatus("Could not delete saved captions. "+e.message,true);
+      return;
+    }
     finally{lock(false);}
     if(!stillOriginal(state))return;
   }

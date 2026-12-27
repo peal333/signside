@@ -36,6 +36,33 @@ test("unchecked preference survives restart, clears persisted copy; blank saves 
   assert.deepEqual(await keys.get(),{key:dummy,remember:true});
   assert.equal(restarted.session.data.apiKey,undefined);
 });
+test("a failed move to remembered storage preserves the session key and can be retried",async()=>{
+  const storage=mock(),keys=createKeyStore(storage);
+  await keys.set(dummy,false);
+  const write=storage.local.set;
+  storage.local.set=async()=>{throw Error("Local storage full");};
+  await assert.rejects(keys.set("",true),/Local storage full/);
+  assert.equal(storage.session.data.apiKey,dummy);
+  assert.deepEqual(storage.local.data,{rememberKey:false});
+  assert.deepEqual(await keys.get(),{key:dummy,remember:false});
+  storage.local.set=write;
+  await keys.set("",true);
+  assert.equal(storage.session.data.apiKey,undefined);
+  assert.deepEqual(storage.local.data,{apiKey:dummy,rememberKey:true});
+});
+test("a failed move to session storage preserves the remembered key until the move succeeds",async()=>{
+  const storage=mock(),keys=createKeyStore(storage);
+  await keys.set(dummy,true);
+  const write=storage.session.set;
+  storage.session.set=async()=>{throw Error("Session storage unavailable");};
+  await assert.rejects(keys.set("",false),/Session storage unavailable/);
+  assert.deepEqual(await keys.get(),{key:dummy,remember:true});
+  assert.equal(storage.session.data.apiKey,undefined);
+  storage.session.set=write;
+  await keys.set("",false);
+  assert.equal(storage.local.data.apiKey,undefined);
+  assert.deepEqual(await keys.get(),{key:dummy,remember:false});
+});
 test("forget clears both stores even if stale copies exist, and preserves unchecked preference",async()=>{
   const storage=mock({rememberKey:false,apiKey:dummy});storage.session.data.apiKey=dummy;
   const keys=createKeyStore(storage);await keys.clear();

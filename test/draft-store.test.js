@@ -34,6 +34,37 @@ test('persist and reopen edited cues after a fresh worker with no credential; st
   assert.equal((await reopened.call('draft-load',{}, {...sender,url:'https://www.youtube.com/watch?v=FENCL9Nln6w'})).draft,null);
   assert.equal((await reopened.call('draft-load',{duration:91})).incompatible,true);
 });
+test('a restored clip reaching the original end remains editable after a small duration reduction',async()=>{
+  const h=harness();
+  const original={ranges:[{start:84,end:90}],cues:[{start:88,end:90,text:'At the end'}]};
+  await h.call('draft-save',{revision:null,draft:original});
+  const duration=89.75;
+  const {draft,revision}=await h.call('draft-load',{duration});
+  assert.deepEqual(draft,original);
+  draft.cues[0].text='Corrected ending';
+  const saved=await h.call('draft-save',{duration,revision,draft});
+  assert.equal(saved.supported,true);
+  const reopened=harness(h.data);
+  for(const length of [duration,90]){
+    const loaded=await reopened.call('draft-load',{duration:length});
+    assert.deepEqual(loaded.draft,draft);
+    assert.equal(loaded.revision,saved.revision);
+  }
+  assert.equal((await reopened.call('draft-load',{duration:89.5})).incompatible,true);
+  await assert.rejects(reopened.call('draft-save',{duration,revision:saved.revision,
+    draft:{ranges:[{start:84,end:89.95}],cues:[{start:88,end:89.95,text:'Changed range'}]}}),/Invalid capture range/);
+});
+test('text edits keep the original duration across longer and shorter readings, while new captures use the current clock',async()=>{
+  const h=harness();
+  const initial=await h.call('draft-save',{revision:null,draft:sample});
+  const edited={...sample,cues:[{...sample.cues[0],text:'Edited caption'}]};
+  const saved=await h.call('draft-save',{duration:90.25,revision:initial.revision,draft:edited});
+  const shorter=await h.call('draft-load',{duration:89.75});
+  assert.deepEqual(shorter.draft,edited);
+  const extended={ranges:[...edited.ranges,{start:85,end:90.25}],cues:[...edited.cues,{start:86,end:90.25,text:'Final cue'}]};
+  await h.call('draft-save',{duration:90.25,revision:saved.revision,draft:extended});
+  assert.deepEqual((await h.call('draft-load',{duration:90.25})).draft,extended);
+});
 test('delete tombstone rejects competing or late writes and new explicit capture may save',async()=>{
   const h=harness();const a=await h.call('draft-save',{revision:null,draft:sample});
   const stale=await h.call('draft-load');assert.equal(stale.revision,a.revision);

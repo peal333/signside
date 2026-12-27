@@ -70,9 +70,17 @@ export function createDraftStore(storage,protect){
       return {supported:true,revision:next};
     }
     if(message.type!=='draft-save')throw Error('Unknown draft operation.');
-    const draft=validateDraft(message.draft,message.duration,message.mode);
+    // The final range determines the duration needed to validate a sorted draft.
+    // Keep its original clock through text edits and captures in earlier gaps.
+    // A different final range must fit the current video.
+    const previous=saved?.draft?.ranges?.at(-1);
+    const ranges=message.draft?.ranges;
+    const last=Array.isArray(ranges)&&ranges.at(-1);
+    const sameLast=previous&&last&&previous.start===last.start&&previous.end===last.end;
+    const duration=sameLast?saved.duration:message.duration;
+    const draft=validateDraft(message.draft,duration,message.mode);
     if(JSON.stringify(draft).length>1000000)throw Error('Saved captions are too large; export the SRT instead.');
-    await storage.local.set({[key]:{revision:next,duration:message.duration,draft}});
+    await storage.local.set({[key]:{revision:next,duration,draft}});
     return {supported:true,revision:next};
   });
 }

@@ -1,4 +1,4 @@
-# SignSide 0.6.3
+# SignSide 0.6.4
 
 Chrome extension for creating **draft English subtitles on authorized American Sign Language videos**. Click once to open its controls. Choose a short segment from the current video clock, privately preview the resulting video-only clip, then explicitly approve transfer to Sign-Speak. Replay the original video with a browser-native caption track or an on-page caption overlay. No YouTube integration, extraction tools, Google account, or background recording.
 

@@ -5,7 +5,10 @@ import {readFileSync} from "node:fs";
 
 const source=file=>readFileSync(new URL("../"+file,import.meta.url),"utf8");
 const markup=source("options.html");
-async function openSettings({load=()=>({ok:true,model:"iris.5.glance"}),save=()=>({ok:true})}={}){
+async function openSettings({
+  load=()=>({ok:true,model:"iris.5.glance"}),save=()=>({ok:true}),
+  loadKey=()=>({ok:true,available:false,remember:false}),saveKey=()=>({ok:true})
+}={}){
   const elements=new Map();
   const q=id=>{
     if(!elements.has(id))elements.set(id,{id,dataset:{},value:"",textContent:""});
@@ -18,7 +21,8 @@ async function openSettings({load=()=>({ok:true,model:"iris.5.glance"}),save=()=
     calls.push(message);
     if(message.type==="get-model")return load();
     if(message.type==="set-model")return save(message.model);
-    if(message.type==="has-key")return {ok:true,available:false,remember:false};
+    if(message.type==="has-key")return loadKey();
+    if(message.type==="set-key")return saveKey(message);
     throw Error("Unexpected message");
   }};
   const context=vm.createContext({chrome:{runtime},document:{getElementById:q},
@@ -29,6 +33,59 @@ async function openSettings({load=()=>({ok:true,model:"iris.5.glance"}),save=()=
   const select=value=>{model.value=value;return model.onchange();};
   return {q,model,select,calls,options,status:q("model-status")};
 }
+
+test("Settings cannot promote a session key while its saved preference is loading",async()=>{
+  let finishLoad;
+  const pending=new Promise(resolve=>{finishLoad=resolve;});
+  const {q,calls,model}=await openSettings({loadKey:()=>pending});
+  assert.equal(model.disabled,false);
+  assert.equal(q("save").disabled,true);
+  assert.equal(q("remember").disabled,true);
+  await q("save").onclick();
+  assert.equal(calls.some(m=>m.type==="set-key"),false);
+  finishLoad({ok:true,available:true,remember:false});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(q("remember").checked,false);
+  assert.equal(q("remember").disabled,false);
+  assert.equal(q("save").disabled,false);
+  await q("save").onclick();
+  assert.deepEqual(calls.filter(m=>m.type==="set-key").map(m=>m.remember),[false]);
+});
+
+test("an unavailable key preference leaves saving disabled without blocking model settings",async()=>{
+  for(const loadKey of [()=>({ok:true,available:true}),()=>{throw Error("Storage unavailable");}]){
+    const {q,calls,model}=await openSettings({loadKey});
+    assert.equal(q("save").disabled,true);
+    assert.equal(q("remember").disabled,true);
+    assert.equal(q("clear").disabled,false);
+    assert.equal(model.disabled,false);
+    assert.match(q("status").textContent,/reopen settings/i);
+    await q("save").onclick();
+    assert.equal(calls.some(m=>m.type==="set-key"),false);
+  }
+});
+
+test("key changes cannot overlap and a failed save can be corrected and retried",async()=>{
+  let complete;
+  const {q,calls}=await openSettings({saveKey:()=>new Promise(resolve=>{complete=resolve;})});
+  q("key").value="invalid";
+  const work=q("save").onclick();
+  assert.equal(q("save").disabled,true);
+  assert.equal(q("clear").disabled,true);
+  assert.equal(q("remember").disabled,true);
+  await q("save").onclick();await q("clear").onclick();
+  assert.deepEqual(calls.map(m=>m.type),["has-key","get-model","set-key"]);
+  complete({ok:false,error:"Check the key"});
+  await work;
+  assert.equal(q("save").disabled,false);
+  assert.equal(q("key").value,"invalid");
+  assert.match(q("status").textContent,/Check the key/);
+  q("key").value="s8k_pk_example";
+  const retry=q("save").onclick();
+  complete({ok:true});await retry;
+  assert.equal(q("key").value,"");
+  assert.equal(q("remember").checked,false);
+});
 
 test("Settings identifies four models, saves changes without a key and reopens with the saved choice",async()=>{
   assert.match(markup,/<label for="model"[^>]*>Recognition model<\/label>/);

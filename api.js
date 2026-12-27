@@ -45,7 +45,7 @@ export async function recognize({key,payload,model=defaultModel,request=fetch,wa
     if(job?.id!==id||job?.object!=="sign.translation")throw jobError("Sign-Speak returned a different job. No captions were added.");
     if(job.status==="completed"){
       if(!Array.isArray(job.segments))throw jobError("Sign-Speak returned no documented segments array.");
-      return {segments:job.segments.filter(p=>p&&typeof p==="object").slice(0,80).map(({start,end,text})=>({start,end,text}))};
+      return {segments:job.segments.filter(p=>p&&typeof p==="object").map(({start,end,text})=>({start,end,text}))};
     }
     if(job.status==="failed"||job.status==="canceled")throw jobError("Sign-Speak reported that the translation "+(job.status==="failed"?"failed":"was canceled")+". No subtitles were added.");
     if(!pending.has(job.status))throw jobError("Sign-Speak returned an unknown job status. No captions were added.");

@@ -61,3 +61,9 @@ The manifest version remains 0.5.0 until release review. No new permissions. The
 - Ran all 92 Node tests. Coverage includes the Glance default on upgrade, invalid preferences, restricted writes, keyboard focus during saves, error recovery, and explicit confirmation of all four model aliases.
 - In a separate jsdom integration check, the toolbar action injected the production panel and opened Settings. A simulated second tab changed the model after every preview. Glance, View, Glimpse and Gaze each produced one matching mocked POST and one poll. Duplicate clicks had no effect. Reload restored the four subtitles. A new process with only the saved local data restored the Gaze preference and all four drafts without a session key or new requests.
 - Chrome services, video recording and the provider transport were simulated in that integration check. The VM went offline during browser testing. A complete native Chrome restart and installed-profile verification are pending. No live provider call or private video was used for this release.
+
+## 0.6.4
+
+- All 104 Node tests passed, including 12 new regression tests covering caption deletion, key storage, long translations, duration changes and capture timing.
+- In Chrome 159 with simulated extension services, a refused delete kept the draft available for export. Deleting captions from a disabled native track removed every cue before the player reused the track. Settings blocked early saves, and seeking during a draft lookup stopped capture before recording.
+- A mocked 90-caption translation retained all 90 cues through saving, editing, reopening and SRT export. The final cue kept its original timestamp after a 0.25-second change in reported duration. Failed key migrations preserved the existing key in both directions. No live Sign-Speak requests or real keys were used.
