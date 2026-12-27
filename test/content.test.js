@@ -46,12 +46,16 @@ function fixture({draft=null,mode="live",href="https://site.test/a",duration=55,
   }}},document,window,location,innerWidth:1200,innerHeight:900,AbortController,Blob,URL:mockURL,MediaRecorder,FileReader,MutationObserver:Observer,ResizeObserver:Observer,getComputedStyle:()=>({opacity}),VTTCue:class{constructor(startTime,endTime,text){Object.assign(this,{startTime,endTime,text});}},performance:{now:()=>now},setTimeout,clearTimeout,setInterval(fn){timers.add(fn);return fn;},clearInterval(fn){timers.delete(fn);},requestAnimationFrame(fn){frames.set(++i,fn);return i;},cancelAnimationFrame(id){frames.delete(id);}});
   vm.runInContext(core,s);if(debug)s.SignSideCore.debugOffline=true;vm.runInContext(source,s);
   const tick=()=>new Promise(resolve=>setImmediate(resolve));
+  function frame(){
+    // A callback requested during this frame runs on the next one.
+    for(const [id,fn] of [...frames])if(frames.delete(id))fn(now);
+  }
   async function capture(finishNormally=true){
     await tick();const start=player.currentTime,work=node("capture").onclick();
     await tick();
-    if(finishNormally){const seconds=Number(node("duration").value==="custom"?node("custom-duration").value:node("duration").value);player.currentTime=start+seconds;now+=seconds*1000;for(const fn of frames.values())fn();await work;}return {work};
+    if(finishNormally){const seconds=Number(node("duration").value==="custom"?node("custom-duration").value:node("duration").value);player.currentTime=start+seconds;now+=seconds*1000;frame();await work;}return {work};
   }
-  return {node,player,tracks,calls,draftCalls,window,location,downloads,appended,timers,progress:(m,sender={id:"fixture"})=>message({type:"translation-progress",...m},sender),setOpacity:v=>{opacity=v;},setBlobSize:n=>{blobSize=n;},toggle:()=>s.SignSidePanel.toggle(),pendingReply:()=>finish,finish:(...a)=>finish(...a),fail:(...a)=>fail(...a),capture,tick,setElapsed:ms=>{now=ms;},stopped:()=>stopped,mutate:records=>observers.filter(x=>!x.disconnected).forEach(x=>x.cb(records))};
+  return {node,player,tracks,calls,draftCalls,window,location,downloads,appended,timers,frame,frames,progress:(m,sender={id:"fixture"})=>message({type:"translation-progress",...m},sender),setOpacity:v=>{opacity=v;},setBlobSize:n=>{blobSize=n;},toggle:()=>s.SignSidePanel.toggle(),pendingReply:()=>finish,finish:(...a)=>finish(...a),fail:(...a)=>fail(...a),capture,tick,setElapsed:ms=>{now=ms;},stopped:()=>stopped,mutate:records=>observers.filter(x=>!x.disconnected).forEach(x=>x.cb(records))};
 }
 test("navigation during capture stops tracks and leaves no Send preview",async()=>{
   const f=fixture(),{work}=await f.capture(false);
@@ -176,6 +180,90 @@ test("successive offline captures accumulate, edit, replay and export six sorted
   assert.match(srt,/1\n00:00:12,000 --> 00:00:14,000\n\[Demo\] Corrected sample/);
   assert.match(srt,/6\n00:00:22,000 --> 00:00:24,000\n\[Demo\] Third caption/);
   assert.equal(f.calls.length,0);
+});
+test("Replay cue stops inside the selected native cue even between timeupdate events",async()=>{
+  const f=fixture({mode:"demo"});await f.capture();
+  const v=f.player;
+  await f.node("editors").children[0].children[2].onclick();
+  v.currentTime=13.5;f.frame();assert.equal(v.paused,false);
+  v.currentTime=13.99;f.frame();
+  assert.equal(v.paused,true);
+  assert.ok(v.currentTime>=13.95&&v.currentTime<14);
+  assert.equal(f.tracks[0].mode,"showing");
+  assert.equal(f.frames.size,0);
+  assert.equal(f.node("results").dataset.replaying,"no");
+});
+test("Replay cue recovers from an exact or late boundary without showing the next overlay or changing the SRT",async()=>{
+  const f=fixture({mode:"demo"});await f.capture();
+  const v=f.player,q=f.node;
+  q("caption-display").value="overlay";q("caption-display").onchange();
+  q("export").onclick();
+  for(const time of [14,14.22]){
+    await q("editors").children[0].children[2].onclick();
+    v.currentTime=12.5;v.dispatchEvent(new Event("timeupdate"));
+    const overlay=f.appended[1],text=overlay.shadow.children[0];
+    assert.equal(text.textContent,"[Demo] First caption");
+    v.currentTime=time;v.dispatchEvent(new Event("timeupdate"));
+    assert.equal(v.paused,true);
+    assert.ok(v.currentTime>=13.95&&v.currentTime<14);
+    assert.equal(overlay.style.display,"block");
+    assert.equal(text.textContent,"[Demo] First caption");
+    assert.equal(f.frames.size,0);
+  }
+  q("export").onclick();
+  assert.equal(await f.downloads[1].blob.text(),await f.downloads[0].blob.text());
+  assert.equal(f.calls.length,0);
+});
+test("a short restored cue can start and finish without rewinding into the previous cue",async()=>{
+  const cues=[{start:0,end:1,text:"before"},{start:1,end:1.008,text:"brief"},{start:1.008,end:2,text:"after"}];
+  const f=fixture({debug:false,draft:()=>({ok:true,supported:true,draft:{ranges:[{start:0,end:2}],cues}})});
+  await f.tick();
+  const v=f.player;
+  await f.node("editors").children[1].children[2].onclick();
+  assert.ok(v.currentTime>1&&v.currentTime<1.004,"seek inside the cue so Chrome drops its neighbor");
+  f.frame();assert.equal(v.paused,false);
+  v.currentTime=1.06;f.frame();
+  assert.equal(v.paused,true);
+  assert.ok(v.currentTime>1&&v.currentTime<1.008);
+  assert.equal(f.draftCalls.length,1);
+});
+test("replacing a cue replay with a whole draft or a manual seek cancels the old stop",async()=>{
+  const f=fixture({mode:"demo"});await f.capture();
+  const v=f.player,q=f.node,play=q("editors").children[0].children[2].onclick;
+  await play();await q("replay").onclick();
+  v.currentTime=14.17;f.frame();v.dispatchEvent(new Event("timeupdate"));
+  assert.equal(v.paused,false);assert.equal(v.currentTime,14.17);
+  v.currentTime=18;v.dispatchEvent(new Event("timeupdate"));
+  assert.equal(v.paused,true);assert.equal(v.currentTime,18);
+  await play();slider(f).key("PageUp");
+  assert.equal(f.frames.size,0);assert.equal(v.currentTime,22);
+  await play();v.currentTime=27;v.dispatchEvent(new Event("seeking"));
+  v.dispatchEvent(new Event("seeked"));f.frame();v.dispatchEvent(new Event("timeupdate"));
+  assert.equal(v.currentTime,27);assert.equal(v.paused,false);assert.equal(f.frames.size,0);
+});
+test("an earlier play rejection cannot cancel the next cue or leave a stale stop on a replacement video",async()=>{
+  const f=fixture({mode:"demo"});await f.capture();
+  const v=f.player,rows=f.node("editors").children,play=v.play;
+  let rejectFirst;
+  v.play=()=>new Promise((resolve,reject)=>{rejectFirst=reject;});
+  const first=rows[0].children[2].onclick();
+  v.play=play;
+  await rows[1].children[2].onclick();
+  rejectFirst(new Error("superseded"));await first;
+  assert.doesNotMatch(f.node("status").textContent,/superseded/);
+  v.currentTime=15.99;f.frame();assert.equal(v.paused,true);
+  await rows[0].children[2].onclick();
+  v.currentSrc="https://site.test/replacement.mp4";v.currentTime=25;
+  f.frame();
+  assert.equal(v.paused,false);assert.equal(v.currentTime,25);assert.equal(f.frames.size,0);
+});
+test("pausing a cue by hand releases the replay stop before ordinary playback resumes",async()=>{
+  const f=fixture({mode:"demo"});await f.capture();
+  const v=f.player;
+  await f.node("editors").children[0].children[2].onclick();
+  v.currentTime=13;v.pause();assert.equal(f.frames.size,0);
+  await v.play();v.currentTime=14.2;v.dispatchEvent(new Event("timeupdate"));
+  assert.equal(v.paused,false);assert.equal(v.currentTime,14.2);
 });
 test("out-of-order captures export chronologically and overlapping captures are refused without erasing drafts",async()=>{
   const f=fixture();f.node("mode").value="demo";f.player.currentTime=24;await f.capture();

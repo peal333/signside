@@ -67,3 +67,9 @@ The manifest version remains 0.5.0 until release review. No new permissions. The
 - All 104 Node tests passed, including 12 new regression tests covering caption deletion, key storage, long translations, duration changes and capture timing.
 - In Chrome 159 with simulated extension services, a refused delete kept the draft available for export. Deleting captions from a disabled native track removed every cue before the player reused the track. Settings blocked early saves, and seeking during a draft lookup stopped capture before recording.
 - A mocked 90-caption translation retained all 90 cues through saving, editing, reopening and SRT export. The final cue kept its original timestamp after a 0.25-second change in reported duration. Failed key migrations preserved the existing key in both directions. No live Sign-Speak requests or real keys were used.
+
+## 0.6.5
+
+- All 110 Node tests passed, including six new replay regressions covering adjacent and short cues, delayed updates, manual playback and source changes.
+- In Chrome 159, the replay fix passed 27 offline checks across localhost, MDN, YouTube and TikTok. Each replay paused inside the selected cue. Exported SRTs were byte-for-byte identical before and after replay.
+- With offline mode disabled, six more checks on a synthetic saved draft verified native and overlay replay, including an eight-millisecond cue. The stored draft stayed unchanged. No API key or Sign-Speak request was used.

@@ -9,7 +9,7 @@ const q=id=>root.getElementById(id);
 q("debug-row").hidden=!debug;
 if(!debug)q("mode").value="live";
 document.documentElement.append(host);
-let prepared=null,url=null,captureAbort=null,busy=false,active=null,track=null,installed=[],detach=null,replayEnd=null;
+let prepared=null,url=null,captureAbort=null,busy=false,active=null,track=null,installed=[],detach=null,replay=null;
 let stopWatching=null,session=null,ranges=[],isDemo=false,editControls=[],sending=null;
 let captionHost=null,captionText=null,keyConfigured=null,awaitingVideo=false;
 function say(text,tone=""){
@@ -66,7 +66,7 @@ function seekVideo(state,time,direction=0){
   // inherit a jump's short gap limit or a previous cue's replay stop.
   state.limit=null;
   if(q("status").dataset.tone==="jump")say("");
-  q("results").dataset.replaying="no";replayEnd=null;
+  cancelReplay();
   try{v.currentTime=target;}
   catch{say("The player could not seek there. Try its own controls.","error");}
   refreshTimeline();
@@ -215,7 +215,7 @@ q("jump").onclick=()=>{
   if(busy||prepared||!state||!stillOriginal(state)||!playable(v)||v.seeking||!ranges.length)return;
   const gap=core.nextGap(core.draftTimeline(ranges,v.duration),v.seekable);
   if(!gap){refreshTimeline(true);return;}
-  q("results").dataset.replaying="no";replayEnd=null;
+  cancelReplay();
   state.limit=null;
   ui.show("capture");
   try{
@@ -336,7 +336,8 @@ async function request(m){
 }
 function dispose(){prepared=null;q("review").hidden=true;q("send").disabled=true;q("preview").removeAttribute("src");q("preview").load();if(url){URL.revokeObjectURL(url);url=null}syncUI();}
 function clear(){
-  if(detach)detach();detach=null;replayEnd=null;
+  cancelReplay();
+  if(detach)detach();detach=null;
   captionHost?.remove();captionHost=null;captionText=null;
   if(track){
     // Disabled tracks retain their cues but Chrome returns null for track.cues.
@@ -408,7 +409,15 @@ function watchSource(video){
         state.needsRestore=true;
       }
     }
-    if(event.type==="seeking")state.seeks++;
+    if(event.type==="seeking"){
+      state.seeks++;
+      if(replay&&!replay.seekingToStart)cancelReplay();
+    }
+    if(event.type==="seeked"&&replay)replay.seekingToStart=false;
+    if(replay&&(event.type==="timeupdate"||event.type==="pause")){
+      checkReplayEnd();
+      if(event.type==="pause"&&video.paused)cancelReplay();
+    }
     if(event.type==="play"||event.type==="seeking"||state.limit?.start!==video.currentTime){
       state.limit=null;
       if(q("status").dataset.tone==="jump")say("");
@@ -622,7 +631,7 @@ function renderEditors(){
     };
     const play=document.createElement("button");play.type="button";play.textContent="Replay cue";
     play.setAttribute?.("aria-label","Replay cue "+(i+1)+" from "+core.clock(item.start));
-    play.onclick=()=>replayRange(item.start,item.end);
+    play.onclick=()=>replayRange(item.start,item.end,true);
     row.append(label,input,play);container.append(row);editControls.push(input,play);
   });
   q("summary").textContent=ranges.length+" captured "+(ranges.length===1?"segment":"segments")+" · "+installed.length+" draft "+(installed.length===1?"caption":"captions");
@@ -642,12 +651,6 @@ function install(video,segments,list,demo){
     track=byVideo.get(active)||active.addTextTrack("subtitles","SignSide draft","en");
     byVideo.set(active,track);isDemo=demo;
     const original=active;
-    const stopOnEnd=()=>{
-      if(q("results").dataset.replaying==="yes"&&original.currentTime>=replayEnd){
-        original.pause();q("results").dataset.replaying="no";
-      }
-    };
-    original.addEventListener("timeupdate",stopOnEnd);
     const displayEvents=["timeupdate","seeking","seeked","pause","play"];
     for(const event of displayEvents)original.addEventListener(event,syncCaptionDisplay);
     window.addEventListener("scroll",syncCaptionDisplay,true);
@@ -655,12 +658,11 @@ function install(video,segments,list,demo){
     document.addEventListener("fullscreenchange",syncCaptionDisplay);
     const resize=new ResizeObserver(syncCaptionDisplay);resize.observe(original);
     detach=()=>{
-      original.removeEventListener("timeupdate",stopOnEnd);
       for(const event of displayEvents)original.removeEventListener(event,syncCaptionDisplay);
       window.removeEventListener("scroll",syncCaptionDisplay,true);
       window.removeEventListener("resize",syncCaptionDisplay);
       document.removeEventListener("fullscreenchange",syncCaptionDisplay);
-      resize.disconnect();q("results").dataset.replaying="no";
+      resize.disconnect();
     };
   }
   const newItems=list.map(item=>{
@@ -675,10 +677,49 @@ function install(video,segments,list,demo){
   q("export").textContent=demo?"Export demo SRT":"Export SRT";
   renderEditors();syncCaptionDisplay();refreshTimeline(true);
 }
-async function replayRange(start,end){
+function cancelReplay(){
+  if(replay?.frame!=null)cancelAnimationFrame(replay.frame);
+  replay=null;q("results").dataset.replaying="no";
+}
+function checkReplayEnd(){
+  if(!session||!stillOriginal(session))return cancelReplay();
+  const v=active,{start,end,single}=replay;
+  if(v.seeking)return;
+  // Cue ends are exclusive. Leave about one frame of playback inside the
+  // selected cue, capped at half its length for very short captions.
+  const stop=single?end-Math.min((end-start)/2,.02*v.playbackRate):end;
+  if(v.currentTime<stop)return;
+  cancelReplay();
+  v.pause();
+  // A delayed frame or background timeupdate can skip the boundary entirely.
+  if(single&&v.currentTime>=end){
+    try{v.currentTime=stop;}
+    catch{say("Paused, but the player could not return to the selected caption.","error");}
+  }
+}
+async function replayRange(start,end,single=false){
   if(busy||!active||!session||!stillOriginal(session))return;
-  try{active.currentTime=start;replayEnd=end;q("results").dataset.replaying="yes";await active.play();}
-  catch(e){q("results").dataset.replaying="no";say("Could not replay: "+e.message)}
+  cancelReplay();
+  const run=replay={start,end,single,seekingToStart:true};
+  q("results").dataset.replaying="yes";
+  try{
+    // Seeking exactly to a shared boundary can leave both native cues active
+    // in Chrome. Nudge only the replay seek, never the cue or SRT timestamps.
+    const shared=single&&installed.some(c=>c.end===start);
+    active.currentTime=shared?start+Math.min(.001,(end-start)/4):start;
+    run.seekingToStart=active.seeking;
+    await active.play();
+    // timeupdate alone can arrive well into the following caption.
+    function frame(){
+      if(replay!==run)return;
+      checkReplayEnd();
+      if(replay===run)run.frame=requestAnimationFrame(frame);
+    }
+    if(single)frame();
+  }catch(e){
+    if(replay!==run)return;
+    cancelReplay();say("Could not replay: "+e.message,"error");
+  }
 }
 function base64(blob){return new Promise((resolve,reject)=>{const r=new FileReader();r.onerror=()=>reject(Error("Could not prepare this clip. Nothing was sent."));r.onload=()=>resolve(String(r.result).split(",")[1]);r.readAsDataURL(blob)})}
 q("capture").onclick=async()=>{
@@ -724,7 +765,7 @@ q("capture").onclick=async()=>{
     }
     if(!stillOriginal(state)||controller.signal.aborted)return;
     const {seconds,limit}=selection();
-    q("results").dataset.replaying="no";q("cancel").hidden=false;syncUI();
+    cancelReplay();q("cancel").hidden=false;syncUI();
     const clip=await record(v,seconds,live,controller.signal,
       (done,total,start)=>{
         if(!state.recording){
