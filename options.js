@@ -15,7 +15,7 @@ async function syncKeySettings(change){
     if(typeof r.remember!=="boolean")throw Error("Could not load the key storage preference.");
     remember.checked=r.remember;
     preferenceLoaded=true;
-    show(r.available?(r.remember?"API key remembered on this device.":"API key set for this session."):"Offline · Capture and edit sample captions without a key. No clips are sent.");
+    show(r.available?(r.remember?"API key remembered on this device.":"API key set for this session."):"Offline · Write or import your own captions. Capture uses samples. No clips are sent.");
   }catch(e){
     show(preferenceLoaded?e.message:e.message+" Reopen Settings to try again.");
   }finally{

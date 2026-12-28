@@ -131,9 +131,9 @@ globalThis.SignSidePanelUI = function (root) {
   #jump:enabled:hover {background:#153935;border-color:var(--mint)}
 
   #work {padding:0 var(--pad) 16px}
-  #status,#storage-status {font-size:13px;margin-top:10px}
+  #status,#storage-status,#reload-note {font-size:13px;margin-top:10px}
   #status {color:#d5e5e5}
-  #status[data-tone=error],#storage-status.warning {color:var(--amber);border-left:3px solid var(--amber);
+  #status[data-tone=error],#storage-status.warning,#reload-note {color:var(--amber);border-left:3px solid var(--amber);
     border-radius:2px 7px 7px 2px;background:#302c26;padding:8px 10px}
   #storage-status {color:var(--mint);font-size:12px}
   @media (min-height:560px) {
@@ -229,13 +229,13 @@ globalThis.SignSidePanelUI = function (root) {
   .clip-header {padding:9px 10px;background:#1a373b;border-radius:11px 11px 0 0;justify-content:space-between}
   .clip-header h4,.edit-box h4 {margin:0;font-size:14px;color:var(--mint)}
   .clip-time,.cue-time,.edit-box time {font-variant-numeric:tabular-nums;font-size:12px;color:#c8dcdc}
-  .cue-editor {padding:7px 10px 10px;border-top:1px solid var(--line);counter-increment:cue}
+  .cue-editor {padding:7px 10px 10px;border-top:1px solid var(--line)}
   .cue-editor[data-current=true] {background:#173934;box-shadow:inset 3px 0 var(--mint)}
   .cue-editor[data-current=true] .cue-time {color:var(--mint)}
   .cue-warning {color:var(--amber);font-size:13px;flex-basis:100%;order:2}
   .cue-warning:empty {display:none}
   .cue-time {font-weight:510;letter-spacing:-.02em;margin-right:auto}
-  .cue-time::before {content:counter(cue);color:var(--mint);font-weight:700;margin-right:7px}
+  .cue-time::before {content:attr(data-number);color:var(--mint);font-weight:700;margin-right:7px}
   #draft-panel textarea,#draft-panel input {width:100%;min-width:0;background:var(--deep);
     border-color:#587980;line-height:1.4;padding:7px 9px}
   #draft-panel textarea {display:block;resize:vertical;min-height:58px;flex:1 0 100%;order:1;
@@ -276,8 +276,41 @@ globalThis.SignSidePanelUI = function (root) {
   .proposal {background:var(--deep);padding:8px 10px;border-radius:8px;max-height:220px;overflow:auto}
   .proposal p + p {margin-top:8px;padding-top:8px;border-top:1px solid var(--line)}
   .proposal time {display:block;color:var(--mint)}
+  #open-local {width:100%;margin-top:14px;gap:7px;font-size:14px}
+  #author-tools {margin-top:14px;border-top:1px solid var(--line);padding-top:12px}
+  #author-tools .actions {margin-top:0;display:grid;grid-template-columns:1.12fr 1fr;gap:7px}
+  #author-tools button {font-size:14px;padding-inline:6px;gap:5px;line-height:1.25}
+  #author-tools .icon {width:16px;height:16px}
+  #author-help {color:var(--muted);font-size:12px;margin-top:6px}
+  #author-form .edit-box {margin-inline:0}
+  #author-form textarea {scroll-margin-bottom:54px}
+  #author-form .proposal {max-height:144px}
+  #author-form .proposal span {white-space:pre-wrap}
+  #panel[data-tab=draft] #author-tools {border:0;padding-top:0;margin-top:10px}
+  #panel[data-manual=true][data-draft=true] #author-help,
+  #panel[data-draft=false] #cue-help {display:none}
+  #results:has(#summary[hidden]) {padding-top:8px}
+  #summary[hidden] + .actions {margin-top:0}
+  #panel[data-manual=true] #results .actions {display:grid;grid-template-columns:1.12fr 1fr;gap:7px;margin-top:0}
+  #panel[data-manual=true] #results button {padding-inline:4px}
+  #panel[data-manual=true][data-tab=draft] #draft-access,
+  #panel[data-video=false] :is(#capture-tools,#limits,#intro),
+  #panel[data-manual=true] :is(#capture-tools,#limits,#intro) {display:none}
+  #panel[data-manual=true] #empty-draft small {display:none}
+  #panel[data-manual=true][data-tab=capture] #author-tools {display:none}
+  #panel[data-local=true] {width:100%;max-height:var(--available);height:var(--available);container-type:size}
+  #panel[data-local=true] :is(#move-panel,#close,#open-local,.brandmark,#subtitle) {display:none}
+  #panel[data-local=true] header {padding-block:8px 5px}
+  #panel[data-local=true] h2 {font-size:17px;letter-spacing:-.02em}
+  @container (max-height:405px){
+    #panel[data-local=true] :is(#player,#caption-tools,#storage-area) {position:static;box-shadow:none}
+    #panel[data-local=true] #body {scroll-padding-top:12px}
+  }
+  @media(max-width:380px){#author-tools .icon {display:none}}
   #cue-help {font-size:12px}
-  #editors {counter-reset:cue}
+  .page-nav {display:flex;align-items:center;gap:5px;justify-content:space-between;padding:8px 10px;
+    background:var(--deep);color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}
+  .page-nav button {min-height:32px;padding:5px 8px;color:var(--mint)}
   #remove-draft summary {font-weight:510}
   #clear {margin-top:9px;color:#ffc5b1;background:transparent;border-color:#94604d}
   #clear:enabled:hover,#clear[data-confirm=yes] {background:#4e302c;border-color:#ffc5b1}
@@ -332,7 +365,7 @@ globalThis.SignSidePanelUI = function (root) {
         <path d="M10 11h20v15H19l-6 4v-4h-3z" fill="#102228"/>
         <path d="M14 16h12m-12 5h9" stroke="#a3eddc" stroke-width="2.5" stroke-linecap="round"/>
       </svg>
-      <div><h2>SignSide</h2><span class="subtitle" id="subtitle">ASL → English</span></div>
+      <div><h2 id="panel-title">SignSide</h2><span class="subtitle" id="subtitle">ASL → English</span></div>
     </div>
     <div id="key-tools">
       <div id="key-row">
@@ -382,6 +415,7 @@ globalThis.SignSidePanelUI = function (root) {
       </div>
     </section>
     <div id="work">
+      <p id="reload-note" role="status" hidden>SignSide needs a reload for local video, writing and SRT import. Export any edits first. Open chrome://extensions, click <strong>Reload</strong> for SignSide and refresh this tab.</p>
       <p id="status" role="status" aria-atomic="true"></p>
       <div id="storage-area">
         <p id="storage-status" role="status" aria-atomic="true"></p>
@@ -415,6 +449,7 @@ globalThis.SignSidePanelUI = function (root) {
             <button id="cancel" hidden>Cancel capture</button>
           </div>
           <div class="note" id="limits">${lockIcon}<span id="limits-text"></span></div>
+          <button type="button" id="open-local">${icon("M3 6h7l2 3h9v11H3zM8 14h8M12 11v6")}Open local video</button>
         </div>
         <section id="review" hidden aria-labelledby="preview-title">
           <div id="clip-heading">
@@ -431,7 +466,16 @@ globalThis.SignSidePanelUI = function (root) {
         </section>
       </div>
 
+      <section id="author-tools" aria-label="Your own captions" hidden>
+        <div class="actions">
+          <button type="button" id="write-caption" aria-describedby="author-help">Write captions</button>
+          <button type="button" id="import-srt" aria-describedby="author-help">${icon("M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4")}Import SRT</button>
+        </div>
+        <input id="srt-file" type="file" accept=".srt,application/x-subrip" hidden>
+        <p id="author-help"></p>
+      </section>
       <div id="draft-panel" role="tabpanel" aria-labelledby="tab-draft" hidden>
+        <div id="author-form"></div>
         <section id="missed-clip" hidden>
           <div id="missed-offer">
             <h3 id="missed-time"></h3>
@@ -445,7 +489,7 @@ globalThis.SignSidePanelUI = function (root) {
         </section>
         <section id="empty-draft">
           <h3>No subtitles yet</h3>
-          <p>Start with a short segment in Capture. Edit text and timing here, replay each caption and export an SRT.</p>
+          <p id="empty-help">Write captions, import an SRT or start with a short segment in Capture.</p>
           <div id="restore-row"><button id="restore">Restore saved captions</button></div>
           <small>You can open a saved draft without an API key.</small>
         </section>
@@ -475,7 +519,7 @@ globalThis.SignSidePanelUI = function (root) {
           <div id="editors"></div>
           <details id="remove-draft">
             <summary>Remove draft</summary>
-            <p class="muted" id="clear-notice">This removes all draft captions for this video. Export an SRT first to keep a copy.</p>
+            <p class="muted" id="clear-notice">This clears the open draft. Export an SRT first to keep a copy.</p>
             <button id="clear" aria-describedby="clear-notice">Clear captions</button>
           </details>
         </div>
@@ -512,6 +556,7 @@ globalThis.SignSidePanelUI = function (root) {
   });
 
   function updateTabs() {
+    q("panel").dataset.tab=selected;
     for (const name of tabs) {
       const current = name === selected;
       tab(name).setAttribute?.("aria-selected", String(current));
@@ -547,10 +592,14 @@ globalThis.SignSidePanelUI = function (root) {
     panel.dataset.draft = String(hasDraft);
     panel.dataset.editing = String(!!editing);
     panel.dataset.timing = String(!!state.timing);
+    panel.dataset.local=String(!!state.local);
+    panel.dataset.video=String(state.hasVideo!==false);
+    panel.dataset.manual=String(!!state.manual);
     panel.dataset.key = keyConfigured ? "ready" : offline ? "offline" : "unset";
-    q("subtitle").textContent=forcedOffline?"Offline · Testing":
+    q("subtitle").textContent=state.importing?"Import SRT":state.manual?"My captions":forcedOffline?"Offline · Testing":
       (hasDraft&&state.draftOffline===false||state.missed)&&!keyConfigured?"Translation draft":
       offline||state.draftOffline?"Offline · Samples":"ASL → English";
+    q("panel-title").textContent=state.local?q("subtitle").textContent:"SignSide";
     q("settings").title = "Recognition model and API key · " + q("key-status").textContent;
     q("close").title = sending ? "Close panel and keep waiting for translation" : prepared ? "Close and discard private preview" : "Close SignSide";
     q("close").setAttribute?.("aria-label", q("close").title);
@@ -558,7 +607,23 @@ globalThis.SignSidePanelUI = function (root) {
     q("count").textContent = String(count);
     tab("draft").setAttribute?.("aria-label", hasDraft ?
       "Subtitles, " + count + (count === 1 ? " draft caption" : " draft captions") : "Subtitles");
-    q("empty-draft").hidden = hasDraft || !!state.missed;
+    q("empty-draft").hidden = hasDraft || !!state.missed || !!editing;
+    q("empty-help").textContent=state.manual?"Pause on the first sign and choose Write caption, or import a subtitle file.":
+      "Write captions, import an SRT or start with a short segment in Capture.";
+    q("restore-row").hidden=!!state.manual;
+    q("range-help").textContent=state.manual?"Green marks show where your captions appear in the video.":
+      "Drafted video segments can include time without a caption. Review wording and timing before publishing.";
+    q("reload-note").hidden=!state.needsReload;
+    q("open-local").hidden=!!state.local||!!recording||!!state.needsReload;
+    q("open-local").className=state.hasVideo===false?"primary":"";
+    q("author-tools").hidden=!state.canAuthor||!!recording||!!previewing()||!!state.missed||!!editing;
+    q("write-caption").disabled=q("import-srt").disabled=!state.canAuthor||!!state.busy||!!editing||!!previewing();
+    q("write-caption").textContent=state.manual?(hasDraft?"+ Add caption":"Write caption"):
+      state.hasManual?"Open my captions":"Write captions";
+    q("author-help").textContent=state.manual?"Edit, replay and export on this device.":
+      state.hasManual?"Your own captions stay separate from recorded clips.":
+      hasDraft?"Write or import in a separate draft. These captions stay intact.":"Create a separate draft without a key or upload.";
+    q("write-caption").className=state.manual?"primary":"";
     q("missed-clip").hidden = !state.missed;
     q("missed-offer").hidden = !!state.writing;
     q("write-missing").disabled = q("dismiss-missing").disabled =
@@ -623,7 +688,7 @@ globalThis.SignSidePanelUI = function (root) {
     if (event.key !== "Escape" || event.defaultPrevented || event.isComposing ||
         /^(SELECT|INPUT|TEXTAREA|VIDEO)$/.test(event.target.tagName)) return;
     if (q("remove-draft").open) cancelDelete();
-    else if (!state.recording && !previewing() && !state.editing) q("close").click();
+    else if (!state.local && !state.recording && !previewing() && !state.editing) q("close").click();
   });
 
   function open() {

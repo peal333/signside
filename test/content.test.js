@@ -3,9 +3,10 @@ import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import vm from "node:vm";
 const panel=readFileSync(new URL("../panel.js",import.meta.url),"utf8");
-const source=panel+"\n"+readFileSync(new URL("../editor.js",import.meta.url),"utf8")+"\n"+readFileSync(new URL("../content.js",import.meta.url),"utf8");
+const previousScripts=panel+"\n"+readFileSync(new URL("../editor.js",import.meta.url),"utf8")+"\n"+readFileSync(new URL("../content.js",import.meta.url),"utf8");
+const source=readFileSync(new URL("../subtitles.js",import.meta.url),"utf8")+"\n"+previousScripts;
 const core=readFileSync(new URL("../core.js",import.meta.url),"utf8");
-function fixture({draft=null,href="https://site.test/a",duration=55,debug=false,keyAvailable=true,getKey=()=>keyAvailable,encodeError=false,getModel=()=>"iris.5.glance"}={}){
+function fixture({localVideo=false,staleWorker=false,draft=null,href="https://site.test/a",duration=55,debug=false,keyAvailable=true,getKey=()=>keyAvailable,encodeError=false,getModel=()=>"iris.5.glance"}={}){
   const nodes=new Map(),frames=new Map(),calls=[],keyChecks=[],draftCalls=[],tracks=[],observers=[];
   const timers=new Set();
   let message;
@@ -42,10 +43,12 @@ function fixture({draft=null,href="https://site.test/a",duration=55,debug=false,
   class MediaRecorder{static isTypeSupported(){return true;} constructor(){this.state="inactive";this.mimeType="video/mp4";}start(){this.state="recording";}stop(){this.state="inactive";queueMicrotask(()=>{this.ondataavailable({data:new Blob([new Uint8Array(blobSize)])});this.onstop();});}}
   class FileReader{readAsDataURL(){queueMicrotask(()=>{if(encodeError)return this.onerror();this.result="data:video/mp4;base64,AAAB";this.onload();});}}
   class Observer{constructor(cb){this.cb=cb;observers.push(this);}observe(){this.disconnected=false;}disconnect(){this.disconnected=true;}}
-  const s=vm.createContext({chrome:{runtime:{id:"fixture",onMessage:{addListener(fn){message=fn;}},async sendMessage(m){
+  const s=vm.createContext({TextDecoder,chrome:{runtime:{id:"fixture",onMessage:{addListener(fn){message=fn;}},async sendMessage(m){
     if(m.type.startsWith("draft-")){draftCalls.push(m);return draft?draft(m):{ok:true,supported:false};}if(m.type==="has-key"){keyChecks.push(m);return {ok:true,available:await getKey()};}calls.push(m);if(m.type==="get-model")return {ok:true,model:getModel()};if(m.type==="recognize")return new Promise((resolve,reject)=>{finish=resolve;fail=reject;});
   }}},document,window,location,innerWidth:1200,innerHeight:900,AbortController,Blob,URL:mockURL,MediaRecorder,FileReader,MutationObserver:Observer,ResizeObserver:Observer,getComputedStyle:()=>({opacity}),VTTCue:class{constructor(startTime,endTime,text){Object.assign(this,{startTime,endTime,text});}},performance:{now:()=>now},setTimeout,clearTimeout,setInterval(fn){timers.add(fn);return fn;},clearInterval(fn){timers.delete(fn);},requestAnimationFrame(fn){frames.set(++i,fn);return i;},cancelAnimationFrame(id){frames.delete(id);}});
-  vm.runInContext(core,s);if(debug)s.SignSideCore.debugOffline=true;vm.runInContext(source,s);
+  if(localVideo)s.SignSideLocal={mount:document.documentElement,video:player,fileId:"c".repeat(64),recipient:"fixture-tab"};
+  vm.runInContext(core,s);if(debug)s.SignSideCore.debugOffline=true;vm.runInContext(staleWorker?previousScripts:source,s);
+  if(localVideo)s.SignSidePanel.openLocal();
   const tick=()=>new Promise(resolve=>setImmediate(resolve));
   function frame(){
     // A callback requested during this frame runs on the next one.
@@ -57,14 +60,14 @@ function fixture({draft=null,href="https://site.test/a",duration=55,debug=false,
     if(finishNormally){const seconds=Number(node("duration").value==="custom"?node("custom-duration").value:node("duration").value);player.currentTime=start+seconds;now+=seconds*1000;frame();await work;}return {work};
   }
   const descendants=el=>el.children.flatMap(c=>[c,...descendants(c)]);
-  const elements=()=>[...descendants(node("editors")),...descendants(node("manual-form"))];
+  const elements=()=>[...descendants(node("editors")),...descendants(node("manual-form")),...descendants(node("author-form"))];
   const rows=()=>elements().filter(e=>e.className==="cue-editor");
   const action=label=>elements().find(e=>e.attributes["aria-label"]===label&&e.tagName==="BUTTON");
   const changeKey=async available=>{keyAvailable=available;window.dispatchEvent(new Event("focus"));await tick();};
   const notifyKey=async(available,sender={id:"fixture"})=>{
     keyAvailable=available;message({type:"key-settings-changed"},sender);await tick();
   };
-  return {node,player,tracks,calls,keyChecks,changeKey,notifyKey,draftCalls,rows,elements,action,window,document,location,downloads,appended,timers,frame,frames,focused:()=>focused,progress:(m,sender={id:"fixture"})=>message({type:"translation-progress",...m},sender),setOpacity:v=>{opacity=v;},setBlobSize:n=>{blobSize=n;},toggle:()=>s.SignSidePanel.toggle(),pendingReply:()=>finish,finish:(...a)=>finish(...a),fail:(...a)=>fail(...a),capture,tick,setElapsed:ms=>{now=ms;},stopped:()=>stopped,mutate:records=>observers.filter(x=>!x.disconnected).forEach(x=>x.cb(records))};
+  return {panel:s.SignSidePanel,node,player,tracks,calls,keyChecks,changeKey,notifyKey,draftCalls,rows,elements,action,window,document,location,downloads,appended,timers,frame,frames,focused:()=>focused,progress:(m,sender={id:"fixture"})=>message({type:"translation-progress",...m},sender),setOpacity:v=>{opacity=v;},setBlobSize:n=>{blobSize=n;},toggle:()=>s.SignSidePanel.toggle(),pendingReply:()=>finish,finish:(...a)=>finish(...a),fail:(...a)=>fail(...a),capture,tick,setElapsed:ms=>{now=ms;},stopped:()=>stopped,mutate:records=>observers.filter(x=>!x.disconnected).forEach(x=>x.cb(records))};
 }
 test("navigation during capture stops tracks and leaves no Send preview",async()=>{
   const f=fixture(),{work}=await f.capture(false);
@@ -1295,17 +1298,19 @@ test("a malformed worker preference cannot produce a preview or a send",async()=
   assert.equal(f.calls.some(m=>m.type==="recognize"),false);
 });
 
-// A small revision-aware store lets the UI tests exercise both draft slots,
+// A small revision-aware store lets the UI tests exercise all three draft slots,
 // including reading a paid draft when the browser no longer has a key.
-function localDrafts(live=null,offline=null){
-  const data={live,offline},versions={live:null,offline:null};
+function localDrafts(live=null,offline=null,manual){
+  const data={live,offline},versions={live:null,offline:null,manual:null};
+  if(manual!==undefined)data.manual=manual;
   let serial=0;
   const draft=m=>{
     const mode=m.mode;
-    assert(["live","offline"].includes(mode));
-    if(m.type==="draft-load")return {ok:true,supported:true,draft:structuredClone(data[mode]),revision:versions[mode]};
+    assert(["live","offline","manual"].includes(mode));
+    if(m.type==="draft-load")return {ok:true,supported:true,draft:structuredClone(data[mode]??null),
+      hasManual:!!(m.includeManual&&data.manual?.cues.length),revision:versions[mode]};
     assert.equal(m.revision,versions[mode]);
-    data[mode]=m.type==="draft-delete"?null:structuredClone(m.draft);
+    data[mode]=m.type==="draft-delete"||mode==="manual"&&!m.draft.cues.length?null:structuredClone(m.draft);
     versions[mode]=String(++serial);
     return {ok:true,supported:true,revision:versions[mode]};
   };
@@ -2634,4 +2639,680 @@ test("a failed offline save keeps recovery export available without another writ
   assert.equal(await f.downloads[0].blob.text(),await exportSrt(f));
   assert.equal(f.draftCalls.length,calls);assert.equal(f.calls.length,0);
   f.player.dispatchEvent(new Event("emptied"));assert.equal(recovery.hidden,true);
+});
+
+const myCaptions=(text="My first line",start=12,end=15,duration=55)=>({
+  ranges:[{start:0,end:duration}],cues:[{start,end,text}]
+});
+const chooseSrt=async(f,text,name="My subtitles.srt")=>{
+  f.node("import-srt").onclick();
+  const input=f.node("srt-file");
+  input.files=[{name,arrayBuffer:async()=>new TextEncoder().encode(text).buffer}];
+  await input.onchange();
+  assert.equal(input.value,"");
+};
+const testFile="1\r\n00:00:02,050 --> 00:00:05,675\r\nHello, world! 🤟🏽\r\n第二行\r\n\r\n2\r\n00:00:08,500 --> 00:00:12,000\r\n[cheering]\r\n";
+const addedText=testFile.replaceAll("\r\n","\n");
+test("handwriting uses the video clock, Add & next advances, and key changes preserve unpublished text",async()=>{
+  const store=localDrafts();
+  const f=fixture({keyAvailable:false,draft:store.draft}),q=f.node;
+  await f.tick();
+  assert.equal(q("author-tools").hidden,false);
+  assert.equal(q("write-caption").textContent,"Write captions");
+  await f.player.play();
+  await q("write-caption").onclick();
+  assert.equal(f.player.paused,true);
+  assert.equal(q("draft-panel").hidden,false);
+  assert.equal(q("capture").disabled,true);
+  let box=form(f);
+  assert.deepEqual([box.start.value,box.end.value],["0:12.000","0:15.000"]);
+  assert.equal(f.focused(),box.text);
+  box.text.value="Hello 🤟🏽\nMy name is Kim.";
+  await f.notifyKey(true);
+  assert.equal(form(f).text,box.text);
+  assert.equal(q("subtitle").textContent,"My captions");
+  click(f,"Add and write next caption");await f.tick();
+  assert.deepEqual(store.data.manual,myCaptions(box.text.value));
+  box=form(f);
+  assert.deepEqual([box.start.value,box.end.value],["0:15.000","0:18.000"]);
+  assert.equal(f.player.currentTime,15);
+  box.text.value="My second line.";
+  await f.notifyKey(false);
+  box.text.onkeydown({isComposing:true,key:"Enter",ctrlKey:true});
+  assert.equal(form(f).text,box.text);
+  box.text.onkeydown({key:"Enter",metaKey:true,preventDefault(){},stopPropagation(){}});
+  await f.tick();
+  assert.equal(store.data.manual.cues.length,2);
+  assert.equal(q("progress-label").textContent,"Captioned 6s of 55s");
+  assert.equal(q("jump").hidden,true);
+  assert.equal(q("write-caption").textContent,"+ Add caption");
+  assert.equal(f.action("Recapture clip 1"),undefined);
+  assert.equal(f.action("Retranslate clip 1"),undefined);
+  assert.ok(f.tracks[0].cues[0].endTime<15&&f.tracks[0].cues[0].endTime>14.999);
+  assert.equal(await exportSrt(f),"1\n00:00:12,000 --> 00:00:15,000\nHello 🤟🏽\nMy name is Kim.\n\n2\n00:00:15,000 --> 00:00:18,000\nMy second line.\n");
+  assert.equal(f.downloads[0].name,"signside-captions.srt");
+  assert.deepEqual(f.calls,[]);
+  assert.equal(store.data.live,null);assert.equal(store.data.offline,null);
+});
+test("a sub-two-second video can be fully captioned by hand, including its last frame",async()=>{
+  const store=localDrafts();
+  const f=fixture({keyAvailable:false,draft:store.draft,duration:1.2514}),q=f.node;
+  f.player.currentTime=0;await f.tick();
+  assert.equal(q("capture").disabled,true);
+  await q("write-caption").onclick();
+  const a=form(f);
+  assert.equal(a.end.value,"0:01.251");
+  click(f,"Add caption");
+  assert.match(a.error.textContent,/caption text/);
+  assert.equal(f.tracks.length,0);
+  a.text.value="🤟🏽".repeat(700)+"\nThis should all survive.";
+  click(f,"Add and write next caption");await f.tick();
+  assert.match(q("status").textContent,/No space/);
+  assert.equal(store.data.manual.cues[0].end,1.2514);
+  assert.equal(await exportSrt(f),"1\n00:00:00,000 --> 00:00:01,251\n"+a.text.value+"\n");
+  assert.equal(f.calls.length,0);
+  await q("write-caption").onclick();
+  assert.ok(f.action("Shorten & add"));
+  click(f,"Cancel");
+  assert.equal(store.data.manual.cues.length,1);
+});
+test("undo and redo include the first written caption and removal of the final line",async()=>{
+  const store=localDrafts();
+  const f=fixture({keyAvailable:false,draft:store.draft}),q=f.node;
+  await f.tick();
+  await q("write-caption").onclick();form(f).text.value="My first line";
+  click(f,"Add caption");await f.tick();
+  assert.deepEqual(store.data.manual,myCaptions());
+  for(const remove of [false,true]){
+    if(remove){
+      click(f,"Edit timing for caption 1");click(f,"Remove caption 1");
+      assert.equal(f.rows().length,1);
+      click(f,"Confirm removal of caption 1");
+    }else q("undo").onclick();
+    await f.tick();
+    assert.equal(f.rows().length,0);
+    assert.equal(q("results").hidden,true);
+    assert.equal(q("export").disabled,true);
+    assert.equal(q("write-caption").textContent,"Write caption");
+    assert.equal(f.focused(),q("write-caption"));
+    assert.equal(store.data.manual,null);
+    const restore=q(remove?"undo":"redo");
+    assert.equal(restore.disabled,false);
+    restore.onclick();await f.tick();
+    assert.equal(f.rows().length,1);assert.deepEqual(store.data.manual,myCaptions());
+  }
+  const reopened=fixture({draft:store.draft,keyAvailable:false});
+  await reopened.tick();
+  assert.equal(reopened.node("subtitle").textContent,"My captions");
+  assert.equal(reopened.rows().length,1);
+  assert.equal(reopened.node("undo").disabled,true);
+});
+test("removal save failures are visible and retryable even when no caption remains to export",async()=>{
+  const store=localDrafts(null,null,myCaptions());
+  let failed=true;
+  const f=fixture({draft:m=>m.type==="draft-save"&&failed?{ok:false,error:"quota"}:store.draft(m)}),q=f.node;
+  await f.tick();
+  click(f,"Edit timing for caption 1");click(f,"Remove caption 1");click(f,"Confirm removal of caption 1");
+  await f.tick();
+  assert.match(q("storage-status").textContent,/Removal not saved/);
+  assert.deepEqual(store.data.manual,myCaptions());
+  assert.equal(q("export-unsaved").hidden,true);
+  assert.equal(q("retry-save").hidden,false);
+  failed=false;
+  q("retry-save").onclick();await f.tick();
+  assert.equal(q("retry-save").hidden,true);
+  assert.equal(store.data.manual,null);
+});
+test("manual, sample and paid work stay separate through switches and key changes",async()=>{
+  const offline=myCaptions("[Sample] Test only");
+  const store=localDrafts(timedDraft(),offline,myCaptions());
+  const f=fixture({draft:store.draft,keyAvailable:false}),q=f.node;
+  await f.tick();
+  assert.equal(q("write-caption").textContent,"Open my captions");
+  assert.match(await exportSrt(f),/\[Sample\]/);
+  await q("write-caption").onclick();
+  assert.equal(f.rows().length,1);
+  assert.equal(q("subtitle").textContent,"My captions");
+  assert.equal(f.rows()[0].children[1].value,"My first line");
+  const line=f.rows()[0].children[1];line.value="A\nB";line.onchange();await f.tick();
+  assert.deepEqual(store.data.manual,myCaptions("A\nB"));
+  await f.notifyKey(true);
+  assert.match(await exportSrt(f),/\nA\nB\n$/);
+  await q("switch-draft").onclick();
+  assert.equal(f.rows().length,3);
+  assert.match(await exportSrt(f),/Earlier edit/);
+  await q("write-caption").onclick();
+  await f.notifyKey(false);
+  await q("switch-draft").onclick();
+  assert.match(await exportSrt(f),/\[Sample\] Test only/);
+  assert.deepEqual(store.data.live,timedDraft());
+  assert.deepEqual(store.data.offline,offline);
+  assert.equal(f.calls.length,0);
+});
+test("manual authoring needs no frame capture, service or stable URL, even in forced offline mode",async()=>{
+  const f=fixture({debug:true}),q=f.node;
+  await f.tick();
+  await q("write-caption").onclick();
+  form(f).text.value="Independent";click(f,"Add caption");await f.tick();
+  assert.match(await exportSrt(f),/\nIndependent\n$/);
+  assert.match(q("storage-status").textContent,/Export/);
+  await q("switch-draft").onclick();
+  assert.equal(q("subtitle").textContent,"Offline · Testing");
+  assert.equal(q("write-caption").textContent,"Open my captions");
+  await q("write-caption").onclick();
+  assert.match(await exportSrt(f),/\nIndependent\n$/);
+  assert.equal(f.calls.length,0);
+  assert.equal(f.keyChecks.length,0);
+  assert.ok(!f.draftCalls.some(m=>m.mode==="live"));
+});
+
+test("writing and import survive a seek with metadata but no decoded frame ready",async()=>{
+  const store=localDrafts(null,null,myCaptions());
+  const f=fixture({keyAvailable:false,draft:store.draft}),q=f.node;
+  await f.tick();
+  await q("switch-draft").onclick();
+  f.player.readyState=1;f.player.seeking=true;
+  f.player.dispatchEvent(new Event("seeking"));await f.notifyKey(false);
+  assert.equal(q("capture").disabled,true);
+  assert.equal(q("author-tools").hidden,false);
+  assert.equal(q("write-caption").textContent,"Open my captions");
+  f.player.seeking=false;f.player.readyState=4;
+  f.player.dispatchEvent(new Event("seeked"));
+  assert.equal(q("import-srt").disabled,false);
+  await q("write-caption").onclick();
+  assert.equal(f.rows().length,1);
+  f.player.readyState=0;f.player.dispatchEvent(new Event("progress"));
+  assert.equal(q("author-tools").hidden,true);
+  f.player.readyState=4;f.player.dispatchEvent(new Event("loadeddata"));
+  assert.equal(q("author-tools").hidden,false);
+});
+test("SRT review, cancel, import and undo are atomic and independent of sample and live captions",async()=>{
+  const offline=myCaptions("[Sample] Test only");
+  const store=localDrafts(timedDraft(),offline);
+  const f=fixture({keyAvailable:false,draft:store.draft}),q=f.node;
+  await f.tick();
+  const original=await exportSrt(f),track=f.tracks[0],sample=track.cues[0];
+  await chooseSrt(f,testFile);
+  assert.equal(q("draft-panel").hidden,false);
+  assert.equal(f.focused().textContent,"Review SRT");
+  assert.equal(f.action("Merge captions"),undefined);
+  assert.equal(f.action("Replace my captions"),undefined);
+  assert.equal(q("export").disabled,true);
+  assert.equal(track.cues[0],sample);
+  click(f,"Cancel");
+  assert.equal(f.focused(),q("import-srt"));
+  assert.equal(await exportSrt(f),original);
+  assert.equal(store.data.manual,undefined);
+  await chooseSrt(f,testFile);
+  click(f,"Import captions");await f.tick();
+  assert.equal(await exportSrt(f),addedText);
+  assert.equal(f.rows()[0].children[1].value,"Hello, world! 🤟🏽\n第二行");
+  assert.deepEqual(track.cues.map(c=>[c.startTime,c.endTime]),[[2.05,5.675],[8.5,12]]);
+  assert.equal(q("undo").title,"Undo SRT import");
+  q("undo").onclick();await f.tick();
+  assert.equal(store.data.manual,null);
+  assert.equal(track.cues.length,0);
+  q("redo").onclick();await f.tick();
+  assert.equal(await exportSrt(f),addedText);
+  assert.deepEqual(store.data.live,timedDraft());assert.deepEqual(store.data.offline,offline);
+  assert.equal(f.calls.length,0);
+});
+test("SRT merge is available only when earlier lines are safe, replace is explicit, and each is reversible",async()=>{
+  const store=localDrafts(timedDraft(),null,myCaptions());
+  const f=fixture({draft:store.draft}),q=f.node;
+  await f.tick();
+  assert.match(await exportSrt(f),/Earlier edit/);
+  await chooseSrt(f,testFile,"captions.SRT");
+  assert.equal(f.action("Import captions"),undefined);
+  click(f,"Merge captions");await f.tick();
+  const merged=await exportSrt(f);
+  assert.equal(merged,addedText+"\n3\n00:00:12,000 --> 00:00:15,000\nMy first line\n");
+  q("undo").onclick();await f.tick();
+  assert.deepEqual(store.data.manual,myCaptions());
+  q("redo").onclick();await f.tick();
+  assert.equal(await exportSrt(f),merged);
+  await chooseSrt(f,testFile);
+  assert.equal(f.action("Merge captions"),undefined);
+  click(f,"Replace my captions");await f.tick();
+  assert.equal(await exportSrt(f),addedText);
+  q("undo").onclick();await f.tick();
+  assert.equal(await exportSrt(f),merged);
+  assert.deepEqual(store.data.live,timedDraft());
+});
+test("malformed, late, unreadable and non-SRT files leave the track, text and undo history untouched",async()=>{
+  const store=localDrafts(null,null,myCaptions());
+  const f=fixture({draft:store.draft}),q=f.node;await f.tick();
+  const line=f.rows()[0].children[1];
+  line.value="Before import";line.onchange();await f.tick();
+  const original=await exportSrt(f),cue=f.tracks[0].cues[0];
+  for(const [text,name,reason] of [["","empty.srt",/empty/],[testFile,"bad.vtt",/ending in \.srt/],
+    [testFile+"\n3\n00:00:27,000 --> 00:00:56,000\nLater","late.srt",/Caption 3.*after this video/],
+    ["WEBVTT\n\n"+testFile,"wrong.srt",/Caption 1.*timing/]]){
+    await chooseSrt(f,text,name);
+    assert.match(q("status").textContent,reason);
+    assert.equal(f.action("Import captions"),undefined);
+    assert.equal(f.tracks[0].cues[0],cue);
+    assert.equal(await exportSrt(f),original);
+  }
+  q("import-srt").onclick();
+  q("srt-file").files=[{name:"missing.srt",arrayBuffer:async()=>{throw Error("File unavailable");}}];
+  await q("srt-file").onchange();
+  assert.match(q("status").textContent,/File unavailable/);
+  assert.equal(f.draftCalls.filter(m=>m.type==="draft-save").length,1);
+  q("undo").onclick();await f.tick();
+  assert.deepEqual(store.data.manual,myCaptions());
+});
+test("SRT treats markup literally and preserves sample labels without treating the draft as a sample",async()=>{
+  const store=localDrafts();
+  const f=fixture({draft:store.draft,keyAvailable:false});await f.tick();
+  const words="[Sample] <b>Jo</b> & <img src='nothing'>\n🤟🏿";
+  const text="1\n00:00:01,000 --> 00:00:04,000\n"+words+"\n";
+  await chooseSrt(f,text);
+  assert.ok(f.elements().some(e=>e.textContent===words));
+  assert.ok(f.elements().some(e=>/Sample labels/.test(e.textContent)));
+  click(f,"Import captions");await f.tick();
+  assert.equal(await exportSrt(f),text);
+  assert.equal(f.tracks[0].cues[0].text,"[Sample] &lt;b&gt;Jo&lt;/b&gt; &amp; &lt;img src='nothing'&gt;\n🤟🏿");
+  assert.equal(store.data.offline,null);
+  assert.equal(f.calls.length,0);
+});
+test("changing the source, closing the panel or changing duration midway through a read cancels import",async()=>{
+  for(const reason of ["source","close","duration"]){
+    const store=localDrafts(timedDraft());
+    const f=fixture({draft:store.draft}),q=f.node;await f.tick();
+    let read;
+    q("import-srt").onclick();
+    q("srt-file").files=[{name:"late.srt",arrayBuffer:()=>new Promise(resolve=>{read=resolve;})}];
+    const work=q("srt-file").onchange();
+    assert.equal(q("write-caption").disabled,true);
+    if(reason==="source"){f.player.currentSrc="https://site.test/other.mp4";f.player.dispatchEvent(new Event("emptied"));}
+    if(reason==="close"){f.toggle();f.toggle();}
+    if(reason==="duration"){f.player.duration=30;f.player.dispatchEvent(new Event("durationchange"));}
+    read(new TextEncoder().encode(testFile).buffer);await work;await f.tick();
+    assert.equal(f.action("Import captions"),undefined);
+    assert.deepEqual(store.data.live,timedDraft());
+    assert.equal(store.data.manual,undefined);
+    assert.equal(f.draftCalls.some(m=>m.type==="draft-save"),false);
+  }
+});
+test("a failed install in the native player rolls back import and leaves the current draft usable",async()=>{
+  const store=localDrafts(timedDraft());
+  const f=fixture({draft:store.draft});await f.tick();
+  const previous=await exportSrt(f),track=f.tracks[0],add=track.addCue;
+  const original=track.cues.slice();
+  track.addCue=function(cue){if(cue.startTime===8.5)throw Error("Failed to attach");add.call(this,cue);};
+  await chooseSrt(f,testFile);click(f,"Import captions");
+  assert.match(form(f).error.textContent,/previous text was kept/);
+  assert.deepEqual(track.cues,original);assert.equal(store.data.manual,undefined);
+  click(f,"Cancel");
+  assert.equal(await exportSrt(f),previous);
+  track.addCue=add;await chooseSrt(f,testFile);click(f,"Import captions");await f.tick();
+  assert.equal(await exportSrt(f),addedText);
+});
+
+test("a long import keeps every cue playable and exportable, with explicit navigation across editor pages",async()=>{
+  const store=localDrafts(),duration=1000;
+  const f=fixture({draft:store.draft,keyAvailable:false,duration}),q=f.node;
+  const stamp=t=>new Date(t*1000).toISOString().slice(11,23).replace(".",",");
+  const data=Array.from({length:205},(_,i)=>(i+1)+"\n"+stamp(4*i)+" --> "+stamp(4*i+3)+"\nLine "+(i+1)+" 🤟🏿\n").join("\n");
+  await f.tick();await chooseSrt(f,data);click(f,"Import captions");await f.tick();
+  assert.equal(f.tracks[0].cues.length,205);
+  assert.equal(f.rows().length,100);assert.equal(f.rows()[0].children[0].dataset.number,"1");
+  assert.equal(await exportSrt(f),data);
+  click(f,"Show captions 101 to 200");
+  assert.equal(f.focused().value,"Line 101 🤟🏿");
+  f.player.currentTime=816.5;f.player.dispatchEvent(new Event("timeupdate"));
+  assert.equal(f.focused().value,"Line 101 🤟🏿");
+  assert.equal(f.rows()[0].children[0].dataset.number,"101");
+  q("find-caption").onclick();
+  assert.equal(f.focused().value,"Line 205 🤟🏿");
+  assert.equal(f.rows().length,5);
+  const input=f.focused();input.value="Edited final caption";input.onchange();await f.tick();
+  assert.equal(store.data.manual.cues.at(-1).text,"Edited final caption");
+  click(f,"Show captions 101 to 200");click(f,"Show captions 1 to 100");
+  q("undo").onclick();await f.tick();
+  assert.equal(f.focused().value,"Line 205 🤟🏿");
+  assert.equal(await exportSrt(f),data);
+  click(f,"Edit timing for caption 205");form(f).start.value="2";form(f).end.value="4";
+  click(f,"Apply timing");assert.match(form(f).error.textContent,/overlaps/);
+  form(f).start.value="3";click(f,"Apply timing");await f.tick();
+  assert.equal(f.rows()[1].children[1].value,"Line 205 🤟🏿");
+  assert.equal(f.focused(),f.rows()[1].children[1]);
+  q("undo").onclick();await f.tick();
+  assert.equal(await exportSrt(f),data);
+  assert.equal(f.focused().value,"Line 205 🤟🏿");
+});
+test("a merge warning uses the combined saved size and cancel leaves the prior caption intact",async()=>{
+  const previous=myCaptions("a".repeat(510000)),store=localDrafts(null,null,previous);
+  const f=fixture({draft:store.draft});await f.tick();
+  await chooseSrt(f,"1\n00:00:00,000 --> 00:00:09,000\n"+"b".repeat(500000));
+  assert.ok(f.elements().some(el=>el.textContent?.includes("Merging exceeds")));
+  assert.equal(f.elements().some(el=>el.textContent?.includes("This draft exceeds")),false);
+  assert.ok(f.action("Merge captions"));
+  click(f,"Cancel");await f.tick();
+  assert.deepEqual(store.data.manual,previous);
+  assert.equal(f.draftCalls.some(m=>m.type==="draft-save"),false);
+});
+
+test("importing the same SRT again does not create a spurious save or claim an unrelated Undo",async()=>{
+  const store=localDrafts();
+  const f=fixture({draft:store.draft}),q=f.node;await f.tick();
+  await chooseSrt(f,testFile);click(f,"Import captions");await f.tick();
+  const last=f.rows()[1].children[1];
+  last.value="Updated ending";last.onchange();await f.tick();
+  const updated=await exportSrt(f);
+  await chooseSrt(f,updated);
+  assert.equal(f.action("Replace my captions"),undefined);
+  assert.match(q("status").textContent,/matches My captions.*No changes/);
+  assert.equal(q("undo").title,"Undo wording change");
+  assert.equal(f.draftCalls.filter(m=>m.type==="draft-save").length,2);
+  await q("switch-draft").onclick();await chooseSrt(f,updated);
+  assert.match(q("status").textContent,/Open my captions/);
+  assert.equal(f.rows().length,0);
+  await q("write-caption").onclick();
+  assert.equal(await exportSrt(f),updated);
+});
+test("the local player protects a typed proposal on exit and never stores source URLs or filenames",async()=>{
+  const store=localDrafts();
+  const f=fixture({localVideo:true,href:"chrome-extension://fixture/local.html",draft:store.draft,keyAvailable:false}),q=f.node;
+  const mayLeave=()=>f.window.dispatchEvent(new Event("beforeunload",{cancelable:true}));
+  await f.tick();assert.equal(q("panel").dataset.local,"true");
+  assert.equal(mayLeave(),true);
+  await q("write-caption").onclick();
+  const edit=form(f);edit.text.value="Keep my work";edit.box.oninput();
+  assert.equal(mayLeave(),false);
+  assert.throws(()=>f.panel.releaseLocal(),/Finish or cancel/);
+  assert.equal(f.panel.importSrt({name:"no.srt"}),false);
+  click(f,"Add caption");await f.tick();
+  assert.equal(mayLeave(),true);
+  assert.ok(f.draftCalls.every(m=>m.fileId==="c".repeat(64)&&!("source" in m)&&!("name" in m)));
+  assert.deepEqual(store.data.manual,myCaptions("Keep my work"));
+  assert.equal(f.panel.releaseLocal(),true);
+  assert.equal(f.tracks[0].mode,"disabled");
+});
+test("dropping an SRT on the local player requires explicit approval and blocks video changes during review",async()=>{
+  const store=localDrafts();
+  const f=fixture({localVideo:true,draft:store.draft,keyAvailable:false});await f.tick();
+  const file={name:"signed.srt",arrayBuffer:async()=>new TextEncoder().encode(testFile).buffer};
+  assert.equal(f.panel.importSrt(file),true);await f.tick();
+  assert.equal(store.data.manual,undefined);assert.equal(f.calls.length,0);
+  assert.throws(()=>f.panel.releaseLocal(),/Finish or cancel/);
+  assert.equal(f.panel.importSrt(file),false);
+  click(f,"Import captions");await f.tick();
+  assert.equal(await exportSrt(f),addedText);
+  assert.equal(f.calls.length,0);
+});
+test("a local save failure warns before leaving, without registering a leave prompt on web players",async()=>{
+  for(const localVideo of [true,false]){
+    const store=localDrafts(null,null,myCaptions());let fail=true;
+    const f=fixture({localVideo,draft:m=>fail&&m.type==="draft-save"?{ok:false,error:"Local storage error"}:store.draft(m)});
+    await f.tick();
+    const line=f.rows()[0].children[1];line.value="Revised first line";line.onchange();await f.tick();
+    const leave=()=>f.window.dispatchEvent(new Event("beforeunload",{cancelable:true}));
+    assert.equal(leave(),!localVideo);
+    fail=false;f.node("retry-save").onclick();await f.tick();assert.equal(leave(),true);
+  }
+});
+
+test("unavailable key and draft settings allow manual export but never capture, upload or overwrite",async()=>{
+  for(const localVideo of [true,false]){
+    const f=fixture({localVideo,getKey(){throw Error("storage unavailable");},
+      draft:()=>({ok:false,error:"storage unavailable"})}),q=f.node;
+    await f.tick();
+    assert.equal(q("capture").disabled,true);
+    assert.equal(q("write-caption").disabled,false);
+    assert.equal(q("import-srt").disabled,false);
+    await q("write-caption").onclick();
+    form(f).text.value="Keep this";
+    click(f,"Add caption");await f.tick();
+    assert.match(q("storage-status").textContent,/could not check saved captions.*export/i);
+    assert.equal(await exportSrt(f),"1\n00:00:12,000 --> 00:00:15,000\nKeep this\n");
+    await chooseSrt(f,testFile);
+    assert.ok(f.elements().some(el=>/import will stay in this tab/.test(el.textContent)));
+    click(f,"Merge captions");await f.tick();
+    assert.match(await exportSrt(f),/Keep this\n$/);
+    assert.equal(q("capture").disabled,true);
+    assert.equal(f.draftCalls.some(m=>m.type!=="draft-load"),false);
+    assert.equal(f.calls.length,0);
+  }
+});
+test("a failed manual lookup leaves an unreadable stored draft alone and parks a temporary import safely",async()=>{
+  const store=localDrafts(timedDraft(),null,myCaptions());
+  let blocked=true;
+  const f=fixture({draft:m=>blocked&&m.mode==="manual"?{ok:false,error:"Unreadable draft"}:store.draft(m)}),q=f.node;
+  await f.tick();await chooseSrt(f,testFile);
+  assert.ok(f.elements().some(el=>/import will stay in this tab/.test(el.textContent)));
+  click(f,"Import captions");await f.tick();
+  assert.equal(await exportSrt(f),addedText);
+  assert.match(q("storage-status").textContent,/this tab/);
+  blocked=false;await q("switch-draft").onclick();assert.match(await exportSrt(f),/Earlier edit/);
+  await q("write-caption").onclick();assert.equal(await exportSrt(f),addedText);
+  assert.deepEqual(store.data.manual,myCaptions());
+  assert.equal(f.draftCalls.some(m=>m.type==="draft-save"),false);
+});
+
+test("clearing a temporary import never deletes a stored draft, including after parking and reimporting",async()=>{
+  const f=fixture({keyAvailable:false}),q=f.node;
+  await f.tick();await chooseSrt(f,testFile);click(f,"Import captions");await f.tick();
+  assert.equal(q("clear").textContent,"Clear captions");
+  await q("switch-draft").onclick();
+  await chooseSrt(f,"00:00:15,000 --> 00:00:25,000\nAdditional text");
+  click(f,"Merge captions");await f.tick();
+  assert.equal(f.rows().length,3);
+  assert.equal(q("clear").textContent,"Clear captions");
+  await q("clear").onclick();
+  assert.equal(q("clear").textContent,"Confirm clear");
+  assert.equal(f.rows().length,3);
+  assert.match(q("status").textContent,/My captions/);
+  const line=f.rows()[0].children[1];
+  line.value="A last change";line.onchange();
+  assert.equal(q("clear").textContent,"Clear captions");
+  await q("clear").onclick();
+  assert.equal(f.rows().length,3);
+  await q("clear").onclick();
+  assert.equal(f.rows().length,0);
+  assert.equal(f.draftCalls.some(m=>m.type!=="draft-load"),false);
+});
+test("local translation progress belongs only to the originating tab, and no file identity goes to recognition",async()=>{
+  const f=fixture({localVideo:true}),q=f.node;
+  await f.capture();
+  assert.equal(q("send").disabled,false);
+  assert.throws(()=>f.panel.releaseLocal(),/Finish or cancel/);
+  await q("send").onclick({isTrusted:false});assert.equal(f.pendingReply(),undefined);
+  const work=q("send").onclick({isTrusted:true});await f.tick();
+  const message=f.calls.find(m=>m.type==="recognize");
+  assert.equal(message.recipient,"fixture-tab");
+  assert.ok(!("fileId" in message)&&!("source" in message)&&!("href" in message));
+  const update={stage:"queued",sequence:1,requestId:message.requestId};
+  const before=q("job-phase").textContent;
+  f.progress({...update,recipient:"other-tab"});f.progress(update);
+  assert.equal(q("job-phase").textContent,before);
+  f.progress({...update,recipient:"fixture-tab"});
+  assert.equal(q("job-phase").textContent,"Waiting in queue…");
+  f.finish({ok:true,segments:[{start:0,end:2,text:"A translation"}]});await work;
+  assert.match(await exportSrt(f),/A translation/);
+});
+test("SRT approval is invalidated if the duration changes after review opens",async()=>{
+  const store=localDrafts(null,null,myCaptions());
+  const f=fixture({draft:store.draft});await f.tick();
+  await chooseSrt(f,testFile);
+  f.player.duration=54.5;f.player.dispatchEvent(new Event("durationchange"));
+  click(f,"Replace my captions");
+  assert.match(form(f).error.textContent,/video changed/);
+  assert.deepEqual(store.data.manual,myCaptions());
+  click(f,"Cancel");assert.equal(f.rows().length,1);
+  assert.equal(f.draftCalls.some(m=>m.type==="draft-save"),false);
+});
+test("a file chosen for a previous video cannot be offered for a replacement player",async()=>{
+  const f=fixture({keyAvailable:false}),q=f.node;
+  await f.tick();q("import-srt").onclick();
+  f.player.currentSrc="https://site.test/new.mp4";
+  f.player.dispatchEvent(new Event("emptied"));
+  f.document.dispatchEvent(new Event("loadeddata"));await f.tick();
+  let read=false;q("srt-file").files=[{name:"old.srt",arrayBuffer(){read=true;}}];
+  await q("srt-file").onchange();
+  assert.match(q("status").textContent,/video changed/i);assert.equal(read,false);
+  assert.equal(f.action("Import captions"),undefined);
+});
+
+test("reopening an empty web panel while a canceled SRT read finishes reconnects to its player",async()=>{
+  const f=fixture({keyAvailable:false,draft:localDrafts().draft}),q=f.node;
+  await f.tick();
+  let finish;
+  q("import-srt").onclick();
+  q("srt-file").files=[{name:"canceled.srt",arrayBuffer:()=>new Promise(resolve=>{finish=resolve;})}];
+  const reading=q("srt-file").onchange();
+  f.toggle();f.toggle();await f.tick();
+  finish(new TextEncoder().encode(testFile).buffer);await reading;await f.tick();
+  assert.equal(f.action("Import captions"),undefined);
+  assert.equal(q("author-tools").hidden,false);
+  assert.equal(q("capture").disabled,false);
+  assert.equal(q("write-caption").disabled,false);
+  assert.equal(q("find-video").hidden,true);
+});
+
+test("SRT review stays visible when Capture was selected during a delayed file read",async()=>{
+  const f=fixture({keyAvailable:false,draft:localDrafts().draft}),q=f.node;
+  await f.tick();
+  let finish;
+  q("import-srt").onclick();
+  q("srt-file").files=[{name:"slow.srt",arrayBuffer:()=>new Promise(resolve=>{finish=resolve;})}];
+  const reading=q("srt-file").onchange();
+  q("tab-capture").onclick();
+  assert.equal(q("capture-panel").hidden,false);
+  finish(new TextEncoder().encode(testFile).buffer);await reading;await f.tick();
+  assert.equal(q("draft-panel").hidden,false);
+  assert.equal(q("tab-capture").disabled,true);
+  click(f,"Import captions");await f.tick();
+  assert.equal(await exportSrt(f),addedText);
+  assert.equal(q("tab-capture").disabled,false);
+});
+test("Capture offers a retry while a key check is unavailable in My captions",async()=>{
+  let blocked=true;
+  const f=fixture({draft:localDrafts().draft,getKey(){if(blocked)throw Error("Storage offline");return false;}}),q=f.node;
+  await f.tick();await chooseSrt(f,testFile);click(f,"Import captions");await f.tick();
+  q("tab-capture").onclick();
+  assert.equal(q("draft-access").hidden,false);
+  assert.equal(q("switch-draft").textContent,"Check again");
+  await q("switch-draft").onclick();
+  assert.equal(q("capture").disabled,true);
+  assert.match(q("status").textContent,/Could not check/);
+  blocked=false;await q("switch-draft").onclick();
+  assert.doesNotMatch(q("status").textContent,/Could not check/);
+  assert.equal(q("switch-draft").textContent,"Open sample captions");
+  assert.equal(await exportSrt(f),addedText);
+  await q("switch-draft").onclick();
+  assert.equal(q("capture").disabled,false);
+  assert.equal(f.calls.length,0);
+});
+
+test("accepting unchanged timing keeps simultaneous speakers in file order without adding undo or writes",async()=>{
+  const f=fixture({keyAvailable:false,draft:localDrafts().draft}),q=f.node;
+  const srt="1\n00:00:01,000 --> 00:00:04,000\nAlex: Welcome!\n\n2\n00:00:01,000 --> 00:00:04,000\nLee: Hello!\n";
+  await f.tick();await chooseSrt(f,srt);click(f,"Import captions");await f.tick();
+  assert.equal(await exportSrt(f),srt);
+  for(const index of [1,2]){
+    click(f,"Edit timing for caption "+index);click(f,"Apply timing");await f.tick();
+    assert.equal(await exportSrt(f),srt);
+    assert.equal(f.focused(),f.rows()[index-1].children[1]);
+    assert.equal(q("undo").title,"Undo SRT import");
+    assert.equal(f.draftCalls.filter(m=>m.type==="draft-save").length,1);
+  }
+});
+
+test("undo and redo keep the editor on the speaker who was changed even if their times overlap",async()=>{
+  const f=fixture({draft:localDrafts().draft,keyAvailable:false}),q=f.node;
+  const srt="1\n00:00:02,000 --> 00:00:06,000\nA\n\n2\n00:00:02,000 --> 00:00:06,000\nB\n";
+  await f.tick();await chooseSrt(f,srt);click(f,"Import captions");await f.tick();
+  const field=f.rows()[1].children[1];
+  field.value="Corrected B";field.onchange();
+  q("undo").onclick();assert.equal(f.focused(),f.rows()[1].children[1]);
+  assert.equal(f.focused().value,"B");
+  q("redo").onclick();assert.equal(f.focused().value,"Corrected B");
+  click(f,"Edit timing for caption 2");form(f).start.value="3";click(f,"Apply timing");
+  assert.equal(f.focused().value,"Corrected B");
+  q("undo").onclick();assert.equal(f.focused().value,"Corrected B");
+  q("redo").onclick();assert.equal(f.focused().value,"Corrected B");
+  click(f,"Edit timing for caption 2");click(f,"Remove caption 2");
+  click(f,"Confirm removal of caption 2");assert.equal(f.focused().value,"A");
+  q("undo").onclick();assert.equal(f.focused().value,"Corrected B");
+  await f.tick();
+  assert.equal(await exportSrt(f),srt.replace(/\n2\n00:00:02/,"\n2\n00:00:03").replace("\nB\n","\nCorrected B\n"));
+});
+
+test("a manual draft follows a compatible video duration correction without retiming any words",async()=>{
+  for(const updated of [55.25,54.75])for(const onRestore of [true,false]){
+    const original=myCaptions(),store=localDrafts(null,null,original);
+    const f=fixture({duration:onRestore?updated:55,draft:store.draft,keyAvailable:false}),q=f.node;
+    await f.tick();
+    if(!onRestore){
+      f.player.duration=updated;
+      f.player.dispatchEvent(new Event("durationchange"));await f.tick();
+    }
+    assert.equal(f.draftCalls.filter(m=>m.type==="draft-save").length,0);
+    const end=updated>55?"00:00:55,250":"00:00:54,750";
+    f.player.currentTime=54;await q("write-caption").onclick();
+    assert.equal(form(f).end.value,updated>55?"0:55.250":"0:54.750");
+    click(f,"Cancel");
+    await chooseSrt(f,"00:00:54,000 --> "+end+"\nLast words");click(f,"Merge captions");await f.tick();
+    assert.deepEqual(store.data.manual,{ranges:[{start:0,end:updated}],
+      cues:[...original.cues,{start:54,end:updated,text:"Last words"}]});
+    q("undo").onclick();await f.tick();assert.deepEqual(store.data.manual.cues,original.cues);
+    q("redo").onclick();await f.tick();assert.equal(store.data.manual.cues[1].end,updated);
+    assert.ok((await exportSrt(f)).endsWith(" --> "+end+"\nLast words\n"));
+  }
+});
+
+test("shorter metadata never trims an existing last word or makes a prior timing impossible to undo",async()=>{
+  const original=myCaptions("Last line",50,55),store=localDrafts(null,null,original);
+  const f=fixture({draft:store.draft,keyAvailable:false}),q=f.node;
+  await f.tick();
+  const saved=await exportSrt(f);
+  click(f,"Edit timing for caption 1");form(f).end.value="54";click(f,"Apply timing");await f.tick();
+  f.player.duration=54.8;f.player.dispatchEvent(new Event("durationchange"));await f.tick();
+  q("undo").onclick();await f.tick();
+  assert.equal(await exportSrt(f),saved);
+  assert.deepEqual(store.data.manual,original);
+  q("redo").onclick();await f.tick();assert.equal(store.data.manual.cues[0].end,54);
+});
+
+test("the deletion notice identifies the active draft, and deleting My captions leaves both recorded drafts intact",async()=>{
+  const samples=myCaptions("[Sample] First caption"),translation=timedDraft();
+  const store=localDrafts(translation,samples,myCaptions());
+  const f=fixture({draft:store.draft}),q=f.node;
+  await f.tick();
+  assert.match(q("clear-notice").textContent,/translation draft/i);
+  await q("clear").onclick();assert.equal(q("clear").textContent,"Confirm delete");
+  await q("write-caption").onclick();
+  assert.match(q("clear-notice").textContent,/My captions/);
+  assert.equal(q("clear").textContent,"Delete saved captions");
+  await q("clear").onclick();
+  assert.match(q("status").textContent,/My captions/);
+  assert.deepEqual(store.data.manual,myCaptions());
+  await q("clear").onclick();
+  assert.deepEqual(store.data,{live:translation,offline:samples,manual:null});
+  assert.deepEqual(f.draftCalls.filter(m=>m.type==="draft-delete").map(m=>m.mode),["manual"]);
+  assert.equal(q("write-caption").textContent,"Write captions");
+  await f.changeKey(false);await f.tick();
+  assert.match(q("clear-notice").textContent,/sample draft/i);
+  assert.match(await exportSrt(f),/\[Sample\] First caption/);
+});
+
+test("an old worker injecting the previous script list offers reload instructions and leaves stored exports available",async()=>{
+  const store=localDrafts(null,myCaptions("[Sample] My original edit"));
+  for(const staleWorker of [true,false]){
+    const f=fixture({staleWorker,draft:store.draft,keyAvailable:false}),q=f.node;
+    await f.tick();
+    assert.equal(q("reload-note").hidden,!staleWorker);
+    assert.equal(q("open-local").hidden,staleWorker);
+    assert.equal(q("author-tools").hidden,staleWorker);
+    assert.equal(q("write-caption").disabled,staleWorker);
+    assert.equal(q("import-srt").disabled,staleWorker);
+    assert.match(await exportSrt(f),/\[Sample\] My original edit/);
+    if(staleWorker){
+      await q("write-caption").onclick();
+      assert.equal(f.draftCalls.some(m=>m.mode==="manual"),false);
+    }
+  }
+  assert.match(panel,/chrome:\/\/extensions.*Reload.*refresh/);
 });

@@ -215,7 +215,7 @@ test("Settings notifies open tabs without sharing key material, and a forced off
   let calls=0;
   try{
     await openPanel({id:1});
-    assert.deepEqual(injected,{target:{tabId:1},files:["core.js","panel.js","editor.js","content.js"]});
+    assert.deepEqual(injected,{target:{tabId:1},files:["core.js","subtitles.js","panel.js","editor.js","content.js"]});
     assert.equal((await call({type:"set-key",key:dummy,remember:true})).ok,true);
     core.debugOffline=true;
     globalThis.fetch=async()=>{calls++;throw Error("must stay offline");};
@@ -229,4 +229,75 @@ test("Settings notifies open tabs without sharing key material, and a forced off
   }finally{
     core.debugOffline=originalForce;globalThis.fetch=originalFetch;delete globalThis.chrome;
   }
+});
+
+test("the toolbar and Open local video launch the packaged player, without changing extension permissions",async()=>{
+  const created=[],injected=[],badges=[];
+  const id="local-player",url="chrome-extension://"+id+"/local.html";
+  let listen,action;
+  globalThis.chrome={
+    storage:mock(),
+    action:{onClicked:{addListener(fn){action=fn;}},async setBadgeText(x){badges.push(x);}},
+    scripting:{async executeScript({target}){injected.push(target.tabId);if(target.tabId===9)throw Error("Restricted page");}},
+    tabs:{async create(tab){created.push(tab);}},
+    runtime:{id,getURL:name=>"chrome-extension://"+id+"/"+name,onMessage:{addListener(fn){listen=fn;}}}
+  };
+  try{
+    await import("../worker.js?test=launchLocal");
+    const page={id,frameId:0,tab:{id:8},url:"https://example.test"};
+    const player={...page,url};
+    const call=(m,s)=>new Promise(resolve=>assert.equal(listen(m,s,resolve),true));
+    await action({id:8,url:page.url});
+    assert.deepEqual(created,[]);
+    await action({id:9,url:"chrome://newtab/"});
+    assert.deepEqual(created,[{url}]);
+    await action({id:10,url});
+    await action({id:11,url:"file:///projects/creator.mp4"});
+    await action({id:9,url:page.url});
+    assert.deepEqual(injected,[8,9]);
+    assert.deepEqual(badges,[{tabId:8,text:""}]);
+    assert.deepEqual(await call({type:"open-local"},page),{ok:true});
+    assert.deepEqual(created,[{url},{url},{url},{url}]);
+    assert.deepEqual(await call({type:"has-key"},player),{ok:true,available:false});
+    for(const type of ["set-key","clear-key","set-model"])
+      assert.equal(listen({type},player,()=>{}),false);
+    for(const invalid of [{id:"other"},{frameId:1},{url:url+"?tab=1"},{url:"file:///home/clip.mp4"},{tab:undefined}])
+      assert.equal(listen({type:"draft-load"},{...player,...invalid},()=>{}),false);
+    const fields={href:url,fileId:"4".repeat(64),mode:"manual",duration:90};
+    const draft={ranges:[{start:0,end:90}],cues:[{start:0,end:2,text:"My words"}]};
+    const saved=await call({...fields,type:"draft-save",draft,revision:null},player);
+    assert.equal(saved.ok,true);
+    assert.deepEqual((await call({...fields,type:"draft-load"},player)).draft,draft);
+    assert.equal((await call({...fields,type:"recognize"},player)).ok,false);
+  }finally{delete globalThis.chrome;}
+});
+test("local progress and settings notifications carry no media, name, text or key",async()=>{
+  const notices=[],requests=[];
+  const id="local-progress",url="chrome-extension://"+id+"/";
+  let listen;
+  const original=globalThis.fetch;
+  globalThis.chrome={
+    storage:mock(),action:{onClicked:{addListener(){}}},
+    tabs:{async query(){return [];},async sendMessage(){assert.fail("Local progress uses the extension channel.");}},
+    runtime:{id,getURL:name=>url+name,onMessage:{addListener(fn){listen=fn;}},async sendMessage(m){notices.push(m);}}
+  };
+  try{
+    await import("../worker.js?test=localProgress");
+    const player={id,url:url+"local.html",tab:{id:2},frameId:0,documentId:"local-document"};
+    const call=(m,s=player)=>new Promise(resolve=>assert.equal(listen(m,s,resolve),true));
+    globalThis.fetch=async(_url,options)=>{
+      requests.push(JSON.parse(options.body));
+      return new Response(JSON.stringify({id:"slrtx_fixture",object:"sign.translation",status:"completed",
+        segments:[{start:0,end:1,text:"Mock transcription"}]}),{status:202});
+    };
+    const m={type:"recognize",data:"A".repeat(48),model:"iris.5.glance",requestId:1,recipient:"tab-a"};
+    await call({type:"set-key",key:dummy,remember:false},{id,url:url+"options.html"});
+    assert.equal((await call({...m})).ok,false);
+    assert.equal(requests.length,0);
+    assert.equal((await call({...m,confirmed:true})).ok,true);
+    assert.equal(requests.length,1);
+    assert.equal(requests[0].input.data,m.data);
+    assert.deepEqual(notices,[{type:"key-settings-changed"},
+      {type:"translation-progress",requestId:1,stage:"sending",sequence:1,recipient:"tab-a"}]);
+  }finally{globalThis.fetch=original;delete globalThis.chrome;}
 });

@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "SignSide",
-  "version": "0.6.6",
-  "description": "Create editable English draft captions for authorized ASL web videos with Sign-Speak IRIS 5.",
+  "version": "0.6.7",
+  "description": "Write, import and edit SRT captions for local and web videos. Translate authorized ASL clips with Sign-Speak IRIS 5.",
   "minimum_chrome_version": "121",
   "permissions": [
     "activeTab",

@@ -137,3 +137,36 @@ test("translation announces stages without timer ticks and keeps keyboard focus 
   assert.equal(root.activeElement.id,"tab-draft");
   assert.equal(q("tab-draft").attributes["aria-label"],"Subtitles, 1 draft caption");
 });
+
+test("local player mode keeps the embedded controls available on Escape and identifies the active draft",()=>{
+  const {root,sync,q,ui}=mount();
+  let closes=0;q("close").onclick=()=>closes++;
+  const escape=()=>root.dispatchEvent(Object.assign(new Event("keydown",{cancelable:true}),{key:"Escape"}));
+  sync({local:true,hasVideo:true,canAuthor:true,manual:true,hasDraft:true,count:3});
+  assert.equal(q("panel-title").textContent,"My captions");
+  assert.equal(q("write-caption").textContent,"+ Add caption");
+  assert.equal(q("import-srt").disabled,false);
+  assert.equal(q("open-local").hidden,true);
+  ui.show("draft");escape();assert.equal(closes,0);
+  sync({local:true,hasVideo:true,canAuthor:true,manual:true,editing:true,importing:true});
+  assert.equal(q("panel-title").textContent,"Import SRT");
+  assert.equal(q("author-tools").hidden,true);assert.equal(q("tab-capture").disabled,true);
+  sync({hasVideo:false,canAuthor:false});
+  assert.equal(q("panel-title").textContent,"SignSide");
+  assert.equal(q("open-local").className,"primary");
+  assert.equal(q("open-local").hidden,false);
+  assert.equal(q("author-tools").hidden,true);
+  escape();assert.equal(closes,1);
+});
+test("writing and import controls never compete with a pending capture, review or send",()=>{
+  const {sync,q,root}=mount();
+  assert.match(root.innerHTML,/id="srt-file" type="file" accept="\.srt,application\/x-subrip" hidden/);
+  for(const next of [{recording:true},{prepared:true},{sending:true},{editing:true},{missed:true}]){
+    sync({canAuthor:true,hasVideo:true,...next});
+    assert.equal(q("author-tools").hidden,true);
+  }
+  sync({canAuthor:true,hasVideo:true,hasManual:true});
+  assert.equal(q("author-tools").hidden,false);
+  assert.equal(q("write-caption").textContent,"Open my captions");
+  assert.equal(q("import-srt").disabled,false);
+});

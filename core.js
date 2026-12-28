@@ -1,6 +1,7 @@
 (function(root){
 "use strict";
 const capturePresets=[5,10,15,30,60],minCapture=2,maxDuration=120,maxClipBytes=20000000;
+const draftLimits=Object.freeze({clips:1000,captions:2000,characters:1000000});
 // Shared by Settings, the preview, and the worker. Never construct an API
 // alias from arbitrary page text or a preference outside this list.
 const recognitionModels=Object.freeze({
@@ -45,12 +46,16 @@ function fixture(offset,duration,clipEnd=offset+duration){
   return labels.map((text,i)=>({start:boundaries[i],end:boundaries[i+1],text}));
 }
 function timestamp(sec){const n=Math.round(sec*1000);return [Math.floor(n/3600000),Math.floor(n/60000)%60,Math.floor(n/1000)%60].map(s=>String(s).padStart(2,"0")).join(":")+","+String(n%1000).padStart(3,"0");}
-function srt(c){return c.map((x,i)=>(i+1)+"\n"+timestamp(x.start)+" --> "+timestamp(x.end)+"\n"+x.text.replace(/[\r\n]+/g," ")+"\n").join("\n");}
+function captionText(value,multiline){
+  const text=String(value);
+  return multiline?text.replace(/\r\n?/g,"\n").replace(/\n(?:[ \t]*\n)+/g,"\n"):text.replace(/[\r\n]+/g," ");
+}
+function srt(c,multiline=false){return c.map((x,i)=>(i+1)+"\n"+timestamp(x.start)+" --> "+timestamp(x.end)+"\n"+captionText(x.text,multiline)+"\n").join("\n");}
 function overlaps(ranges,start,end){
   return ranges.some(r=>start<r.end&&end>r.start);
 }
-function editedText(text,offline){
-  let t=String(text).replace(/[\r\n]+/g," ").trim();
+function editedText(text,offline,multiline=false){
+  let t=captionText(text,multiline).trim();
   if(offline){t=t.replace(/^\[Sample\]\s*/,"").trim();return t?"[Sample] "+t:"";}
   return t;
 }
@@ -81,7 +86,11 @@ function cueTiming(range,others,startText,endText,original){
   const snap=(time,edges)=>edges.find(edge=>millis(edge)===millis(time))??time;
   const a=snap(start,[original?.start,range.start,...others.map(c=>c.end)]);
   const b=snap(end,[original?.end,range.end,...others.map(c=>c.start)]);
-  if(overlaps(others,a,b))throw Error("This overlaps another caption. Shorten it or choose a free interval.");
+  // Imported speakers can already overlap. Let the creator preview those
+  // lines or reduce the overlap, while rejecting any new shared interval.
+  const conflict=others.some(c=>a<c.end&&b>c.start&&(!original||
+    Math.max(a,c.start)<original.start||Math.min(b,c.end)>original.end));
+  if(conflict)throw Error("This overlaps another caption. Shorten it or choose a free interval.");
   return {start:a,end:b};
 }
 // Captions and clip ranges stay sorted. Gaps between phrases are distinct
@@ -116,11 +125,11 @@ function splitText(text,offline,caret){
   }
   return best===null?[words,""]:[words.slice(0,best),words.slice(best).trimStart()];
 }
-function splitCue(item,at,before,after,offline){
+function splitCue(item,at,before,after,offline,multiline=false){
   const time=parseCueTime(at);
   if(time===null||millis(time)<=millis(item.start)||millis(time)>=millis(item.end))
     throw Error("Choose a split time after "+cueClock(item.start)+" and before "+cueClock(item.end)+".");
-  const first=editedText(before,offline),second=editedText(after,offline);
+  const first=editedText(before,offline,multiline),second=editedText(after,offline,multiline);
   if(!first||!second)throw Error("Enter text for both captions before splitting.");
   return [{start:item.start,end:time,text:first},{start:time,end:item.end,text:second}];
 }
@@ -191,8 +200,8 @@ function seekTarget(windows,duration,time,direction=0){
 // Set true for local tests to force offline capture even with a saved key.
 const debugOffline=false;
 root.SignSideCore={
-  recognitionModels,defaultModel,isRecognitionModel,debugOffline,
-  cues,fixture,srt,timestamp,overlaps,editedText,cueClock,parseCueTime,cueTiming,captionGap,
+  recognitionModels,defaultModel,isRecognitionModel,debugOffline,draftLimits,
+  cues,fixture,srt,timestamp,overlaps,captionText,editedText,cueClock,parseCueTime,cueTiming,captionGap,
   splitPoint,splitText,splitCue,
   capturePresets,maxDuration,maxClipBytes,durationSeconds,minCapture,mediaEnd,hasCaptureTime,
   clock,span,draftTimeline,nextGap,seekTarget

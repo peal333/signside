@@ -128,3 +128,37 @@ The test environment blocked opening a local listening socket. The walkthrough u
 - With a job still pending, the worker stopped after one simulated upload and 64 status checks. Closing and reopening the panel did not repeat the upload. The original SRT was unchanged. Another check confirmed the exact source interval from 0.137 s to 2.137 s in preview, progress and export.
 - Refreshing during a queued translation did not repeat the simulated upload or apply a late response to the restored draft.
 - All 201 tests passed with Node 24, both with normal concurrency and in a serial run. They include blocked uploads during forced offline testing, validation of times and overlapping edits, typing and composition, refresh during saves, failure recovery, draft separation, and export when local storage is unavailable or full.
+
+## 0.6.7
+
+### Local video, SRT import and manual captions
+
+Checked December 28, 2026, with the unpacked extension in isolated Chrome 159 profiles on macOS using Playwright Luna 1. Video sites needed a connection. Local files, import and editing also worked with Chrome offline. No real API key, provider request or paid translation was used.
+
+#### Local player and caption editor
+
+- Opening SignSide on a new Chrome tab, choosing **Open local video** in Capture, and following the Settings link all opened the packaged player. The extension kept the same permissions.
+- MP4 and WebM worked through the file picker and drag-and-drop. Broken video, audio-only media and multiple files produced an explanation and preserved the open draft. Changing videos during an edit or a private preview was blocked.
+- A 1.25-second clip accepted an original caption without recording. With Chrome offline, the keyboard workflow opened a second file, wrote a line, replaced it from SRT and undid the replacement. The restored export matched the first file. Japanese input, emoji and intentional line breaks survived export.
+- The [flower walkthrough](README.md#try-without-a-key) produced the same file by hand and by importing [flower.srt](demo/flower.srt). Chrome showed only the expected line when paused exactly where two adjacent captions met. Native preview timing did not change exported timestamps.
+- An uppercase `.SRT` file in UTF-16BE with a byte order mark preserved Japanese, emoji, accented names, angle brackets and line breaks. Choosing a WebVTT file showed an SRT-only message and preserved the current captions and Undo history.
+- An SRT ending two milliseconds after the video was rejected without changing the draft. A two-speaker overlap was flagged and preserved. Previewing and shortening the overlap worked. Reimporting identical captions created no false undo step.
+- Simultaneous speakers kept their file order when timing was applied unchanged. Undo and Redo kept focus on the second speaker through wording and timing changes. A simulated duration correction from 30 to 30.25 seconds allowed an SRT to use the corrected end, including after Undo and Redo.
+- A 30-second silent clip accepted captures at 12 seconds, 2 seconds and the first gap at zero. The next gap began at 7 seconds. All nine sample captions and a wording change survived reopening.
+
+#### Persistence and recovery
+
+- A multiline edit containing over 600 characters survived an immediate refresh, opening a renamed copy and restarting Chrome offline. Local draft records contained no filename, path, object URL or video. Different content with the same name was tested separately in the automated suite.
+- Two tabs opened the same video. The later stale write triggered a conflict, left the first saved edit intact and provided the other tab’s exact SRT. A simulated settings and storage outage kept capture disabled and still allowed manual export.
+- During a delayed file read, selecting Capture still led to the SRT review. Closing and reopening the web panel canceled the read and reconnected to the video. A simulated decoding failure during file identification left the open video and its SRT unchanged.
+- Escape canceled a pending deletion. After confirming deletion of **My captions**, reopening the file restored all three sample lines and produced the same offline SRT as before.
+- A Chrome profile with a draft from the previous 0.6.6 code kept its exact export through an in-place update. Chrome initially reused the old worker. The panel explained how to reload and left export available. Reloading SignSide and refreshing the video restored the new controls. The old draft survived switching to an imported SRT and back.
+- A two-hour synthetic video accepted 2,001 multiline entries. The import warned about the save limit. The previous 1,000-entry save remained intact. **Export unsaved SRT** matched the complete input. Going from caption 101 to 2,001 via **Find caption**, editing the final caption and undoing the edit preserved the file. Moving the playhead alone did not move keyboard focus.
+- An offline mock received one approved video-only MP4 and one status poll. A portrait source with an audio track yielded a 404 × 720 preview with only a video track. Importing overlapping lines into **My captions** left the mock translation export unchanged. A separate test copy with forced offline capture and a placeholder key produced only labeled samples and made zero mock requests.
+
+#### Web players and automation
+
+- Writing a line, merging an SRT, checking exports after Undo and Redo, and replaying the second cue passed on the HTML5 fixture, MDN, YouTube, TikTok, Facebook Video, Instagram Reels and Wikimedia Commons. Commons needed Play first. Facebook, Instagram and Commons used tab-only drafts.
+- Vimeo, Reddit and the Library of Congress required verification. Rumble did not load a playable video and Dailymotion exposed no visible top-level video. **Open local video** launched the packaged player from both Rumble and Dailymotion. Web caption editing on these five sites remains unverified.
+- Node 24.21.0 passed 260 tests in both the default and serial runs. Separate local stress checks ran 18 sequences of 500 manual editing steps and 24 sequences of 650 sample or translation editing steps. Each compared the simulated track, fields, saved draft, history controls and SRT against expected state.
+- Generated SRT checks round-tripped 20,000 multilingual captions across UTF-8, UTF-16 and different line endings. Another 10,000 combinations checked merge decisions against pairwise interval comparisons and tested suggested timings for collisions.

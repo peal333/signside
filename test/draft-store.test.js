@@ -166,3 +166,69 @@ test('legacy sample edits reopen in the offline slot without ever joining the li
   assert.equal((await h.call('draft-load')).draft,null);
   await assert.rejects(h.call('draft-save',{mode:'offline',revision:saved.revision,draft:h.data[key].draft}),/labeled/);
 });
+
+const handwritten={ranges:[{start:0,end:90}],cues:[
+  {start:0,end:5,text:'Hello 🤟🏽\nWelcome.'},{start:4,end:90,text:'[music]'}]};
+test('manual captions have their own discoverable slot, independent of both kinds of capture',async()=>{
+  const h=harness();
+  const live=await h.call('draft-save',{revision:null,draft:sample});
+  const offline={ranges:sample.ranges,cues:[{...sample.cues[0],text:'[Sample] Hello'}]};
+  await h.call('draft-save',{mode:'offline',revision:null,draft:offline});
+  const write=await h.call('draft-save',{mode:'manual',revision:null,draft:handwritten});
+  assert.equal(Object.keys(h.data).length,3);
+  assert.deepEqual((await h.call('draft-load',{mode:'manual'})).draft,handwritten);
+  assert.equal((await h.call('draft-load',{mode:'offline',includeManual:true})).hasManual,true);
+  assert.deepEqual(await h.call('draft-load',{includeManual:true}),
+    {supported:true,revision:live.revision,draft:sample,hasManual:true});
+  assert.equal((await h.call('draft-load')).hasManual,undefined);
+  await h.call('draft-delete',{mode:'manual',revision:write.revision});
+  assert.equal((await h.call('draft-load',{includeManual:true})).hasManual,undefined);
+  assert.deepEqual((await h.call('draft-load',{mode:'offline'})).draft,offline);
+  assert.deepEqual((await h.call('draft-load')).draft,sample);
+});
+test('undo to an empty manual draft clears storage and advances the revision for redo',async()=>{
+  const h=harness();
+  const save=(draft,revision)=>h.call('draft-save',{mode:'manual',revision,draft});
+  const a=await save(handwritten,null);
+  const empty=await save({...handwritten,cues:[]},a.revision);
+  assert.deepEqual(await h.call('draft-load',{mode:'manual'}),{supported:true,revision:empty.revision,draft:null});
+  assert.doesNotMatch(JSON.stringify(h.data),/Hello|music/);
+  await assert.rejects(save(handwritten,a.revision),{code:'draft-conflict'});
+  await save(handwritten,empty.revision);
+  assert.deepEqual((await h.call('draft-load',{mode:'manual'})).draft,handwritten);
+  for(const mode of ['live','offline']){
+    await assert.rejects(h.call('draft-save',{mode,revision:null,draft:{...handwritten,cues:[]}}),/Invalid caption/);
+  }
+});
+test('manual drafts require a full, valid video timeline and retain long multiline text intact',async()=>{
+  const h=harness();
+  const save=draft=>h.call('draft-save',{mode:'manual',revision:null,draft});
+  for(const ranges of [[{start:1,end:90}],[{start:0,end:89}],[{start:0,end:40},{start:40,end:90}]]){
+    await assert.rejects(save({...handwritten,ranges}),/original video timeline/);
+  }
+  for(const bad of [{end:91},{end:90.0004},{end:.0001},{start:NaN},{text:' \n '}])
+    await assert.rejects(save({...handwritten,cues:[{...handwritten.cues[0],...bad}]}),/Invalid caption/);
+  const text='🤟🏾'.repeat(700)+'\nLast line';
+  const draft={...handwritten,cues:[{start:0,end:90,text}]};
+  await save(draft);
+  assert.deepEqual((await h.call('draft-load',{mode:'manual'})).draft,draft);
+  assert.equal((await h.call('draft-load',{includeManual:true,duration:89})).hasManual,undefined);
+});
+test('only the local extension player may use a content ID, never a filename, path or object URL',async()=>{
+  const h=harness(),url='chrome-extension://test/local.html';
+  const run=createDraftStore(h.storage,h.protect,url);
+  const fileId='1fa0'.repeat(16);
+  const call=(extra={},from=url)=>run({type:'draft-load',mode:'manual',duration:90,href:from,
+    source:'blob:chrome-extension://test/random',fileId,...extra},{...sender,url:from});
+  for(const invalid of [null,'','video.mp4','file:///private/clip.mp4','a'.repeat(63),'G'.repeat(64),fileId+'\n',{}])
+    assert.deepEqual(await call({fileId:invalid}),{supported:false});
+  await call({type:'draft-save',revision:null,draft:handwritten,filename:'private-file.mp4'});
+  assert.deepEqual((await call({source:'blob:chrome-extension://test/other'})).draft,handwritten);
+  assert.equal((await call({fileId:'a'.repeat(64)})).draft,null);
+  assert.equal((await call({mode:'offline',includeManual:true})).hasManual,true);
+  assert.deepEqual(await call({},url+'?file=1'),{supported:false});
+  assert.deepEqual(await call({},'https://site.test/player'),{supported:false});
+  assert.equal((await call({},youtube)).draft,null);
+  await assert.rejects(call({href:url},youtube),/cannot be identified/);
+  assert.doesNotMatch(JSON.stringify(h.data),/private-file|chrome-extension|1fa01fa01fa0|blob:/);
+});

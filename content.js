@@ -2,13 +2,17 @@
 "use strict";
 if(globalThis.SignSidePanel){globalThis.SignSidePanel.toggle();return;}
 const core=globalThis.SignSideCore,forcedOffline=core.debugOffline===true,host=document.createElement("section");
-host.style.cssText="all:initial;position:fixed;right:16px;top:16px;z-index:2147483647;";
+const local=globalThis.SignSideLocal,subtitles=globalThis.SignSideSubtitles;
+// Chrome can keep an unpacked extension's previous worker (and injection
+// list) after files change on disk. Existing drafts must remain exportable.
+const needsReload=!subtitles||!core.draftLimits;
+host.style.cssText=local?"display:none;min-width:0;":"all:initial;position:fixed;right:16px;top:16px;z-index:2147483647;";
 const root=host.attachShadow({mode:"closed"});
 const ui=globalThis.SignSidePanelUI(root);
 const q=id=>root.getElementById(id);
-document.documentElement.append(host);
+(local?.mount??document.documentElement).append(host);
 let prepared=null,url=null,captureAbort=null,busy=false,active=null,track=null,installed=[],detach=null,replay=null;
-let stopWatching=null,session=null,ranges=[],isOffline=false,sending=null;
+let stopWatching=null,session=null,ranges=[],isOffline=false,isManual=false,sending=null;
 let captionHost=null,captionText=null,keyConfigured=null,awaitingVideo=false,keyCheck=0;
 const past=[],future=[];
 const editor=globalThis.SignSideEditor(root,core,{
@@ -17,6 +21,7 @@ const editor=globalThis.SignSideEditor(root,core,{
   stopPreview,
   playhead:()=>session?.video.currentTime,
   wording:updateWording,commit:commitClip,retry:range=>capture(range),
+  next:nextCaption,
   keep:()=>say("Original captions kept."),
   changed:()=>{
     stopPreview();
@@ -32,22 +37,31 @@ function say(text,tone=""){
 function playable(v){
   return v&&v.readyState>=2&&v.videoWidth>0&&Number.isFinite(v.duration)&&v.duration>0;
 }
+// A seek (including the rewind at the end of a capture) can momentarily
+// drop to HAVE_METADATA. Writing captions uses the clock, not a video frame.
+function canUseTimeline(state){
+  const v=state?.video;
+  return !!v&&!state.needsRestore&&v.readyState>=1&&v.videoWidth>0&&Number.isFinite(v.duration)&&v.duration>0;
+}
 function paintRanges(state){
   const t=state?.timeline;
   q("timeline").hidden=!t;
   q("total").hidden=!t;
   const covered=t&&core.span(t.covered),duration=t&&core.span(t.duration);
   const almost=t?.gaps.length&&covered===duration;
-  q("progress-label").textContent=t?"Drafts for "+covered+(almost?" · gaps remain":" of "+duration):"";
+  q("progress-label").textContent=t?(isManual?"Captioned ":"Drafts for ")+covered+(almost?" · gaps remain":" of "+duration):"";
   q("segments").replaceChildren(...(t?.segments??[]).map(r=>{
     const mark=document.createElement("span");
     mark.style.left=r.start/t.duration*100+"%";
     mark.style.width=(r.end-r.start)/t.duration*100+"%";
     return mark;
   }));
-  q("segments").setAttribute?.("aria-label",t?.segments.length?
-    "Draft capture ranges: "+t.segments.map(r=>core.clock(r.start)+" to "+core.clock(r.end)).join(", "):
-    "No draft segments yet");
+  const segments=t?.segments??[];
+  const label=isManual?"Caption times: ":"Draft capture ranges: ";
+  q("segments").setAttribute?.("aria-label",segments.length?
+    (segments.length>12?segments.length+(isManual?" captioned intervals":" drafted intervals"):
+      label+segments.map(r=>core.clock(r.start)+" to "+core.clock(r.end)).join(", ")):
+    isManual?"No captions yet":"No draft segments yet");
 }
 const seek=q("seek");
 let drag=null,hover=null;
@@ -182,7 +196,7 @@ function refreshTimeline(rebuild=false){
   const state=session,v=state?.video;
   if(state&&(rebuild||!Object.is(state.drawnDuration,v.duration))){
     state.drawnDuration=v.duration;
-    state.timeline=core.draftTimeline(ranges,v.duration);
+    state.timeline=core.draftTimeline(isManual?installed:ranges,v.duration);
     rebuild=true;
   }
   const t=state?.timeline,time=v?.currentTime;
@@ -193,18 +207,19 @@ function refreshTimeline(rebuild=false){
   const status=!v?"No video":v.duration===Infinity?"Live / indefinite":!t?"Loading":
     v.seeking?"Seeking":v.ended?"Ended":v.paused?"Paused":"Playing";
   paintSeek(state,status);
-  const gap=core.nextGap(t,v?.seekable);
+  const gap=isManual?null:core.nextGap(t,v?.seekable);
   const jump=q("jump");
-  jump.hidden=!t||!ranges.length;
+  jump.hidden=isManual||!t||!ranges.length;
   q("find-video").hidden=!!v||busy;
-  const tooShort=t&&!gap&&t.gaps.every(g=>!core.hasCaptureTime(g.start,g.end));
-  jump.disabled=!gap||!playable(v)||v.seeking||busy||!!prepared||editor.editing;
+  const tooShort=!isManual&&t&&!gap&&t.gaps.every(g=>!core.hasCaptureTime(g.start,g.end));
+  jump.disabled=isManual||!gap||!playable(v)||v.seeking||busy||!!prepared||editor.editing;
   q("capture").disabled=busy||!!prepared||editor.editing||keyConfigured===null||differentDraft()||
     !playable(v)||!!v.seeking||!!tooShort||!core.hasCaptureTime(time,v.duration);
   let note="";
   if(!v)note="Keep the video in view and try again.";
   else if(!t)note=v.duration===Infinity?"Capture needs a prerecorded video with a known length.":"Waiting for video duration…";
   else if(!playable(v))note="Waiting for video frames…";
+  else if(isManual)note=editor.editing?"Seek to a frame, then choose Use playhead.":"Green marks show your caption times.";
   else if(state.landing)note="Seeking to "+core.clock(state.landing.start)+"…";
   else if(!t.gaps.length)note="Every segment has a draft. Check wording and timing.";
   else if(tooShort)note="Remaining gaps are under 2s, too short to capture.";
@@ -234,7 +249,7 @@ function finishJump(state){
 }
 q("jump").onclick=()=>{
   const state=session,v=state?.video;
-  if(busy||prepared||editor.editing||!state||!stillOriginal(state)||!playable(v)||v.seeking||!ranges.length)return;
+  if(isManual||busy||prepared||editor.editing||!state||!stillOriginal(state)||!playable(v)||v.seeking||!ranges.length)return;
   const gap=core.nextGap(core.draftTimeline(ranges,v.duration),v.seekable);
   if(!gap){refreshTimeline(true);return;}
   cancelReplay();
@@ -252,8 +267,12 @@ q("jump").onclick=()=>{
   }
 };
 function syncUI(){
+  if(session)session.canWrite=canUseTimeline(session);
+  if(keyConfigured!==null)q("settings").textContent=keyConfigured||forcedOffline||isManual||editor.importing?"Settings":"Set API key";
   ui.sync({busy,recording:!!captureAbort&&!q("cancel").hidden,sending:!!sending,prepared:!!prepared,
     hasDraft:!!installed.length,count:installed.length,keyConfigured,forcedOffline,editing:editor.editing,
+    local:!!local,manual:isManual,hasVideo:!!session,importing:editor.importing,
+    hasManual:!!session?.hasManual,needsReload,canAuthor:!needsReload&&session?.canWrite,
     missed:!!session?.missed,writing:editor.writing,
     draftOffline:installed.length?isOffline:null,timing:editor.timing});
   editor.lock(busy||!!prepared,keyConfigured!==null&&!differentDraft());
@@ -278,16 +297,27 @@ function storageStatus(text,warning=false,unsaved=false){
   q("export-unsaved").hidden=!unsaved;
 }
 function mode(){return keyConfigured?"live":"offline";}
-function differentDraft(){return !!(installed.length||session?.missed)&&session?.draft?.mode!==mode();}
+function differentDraft(){return isManual||!!(installed.length||session?.missed)&&session?.draft?.mode!==mode();}
+const keyCheckError=local?
+  "Could not check the API key. If you just updated, export your edits, reload SignSide in chrome://extensions and refresh this tab.":
+  "Could not check the API key. Reopen SignSide or check settings.";
 function syncDraftAccess(){
+  q("switch-draft").disabled=busy||editor.editing||!!session?.draft?.pending;
+  if(keyConfigured===null){
+    q("draft-access").hidden=!isManual;
+    q("access-note").textContent="Check your key settings before switching to Capture. You can keep editing your captions.";
+    q("switch-draft").textContent="Check again";
+    return;
+  }
   const other=differentDraft();
   const review=!keyConfigured&&(session?.hasTranslation||session?.reviewFailed)&&!other;
-  q("draft-access").hidden=forcedOffline||keyConfigured===null||(!other&&!review)||!!prepared||!!sending||!!captureAbort;
-  q("switch-draft").disabled=busy||editor.editing||!!session?.draft?.pending;
-  q("access-note").textContent=review?(session.reviewFailed?"Could not check for saved translations.":"There’s also a translation for this video."):
+  q("draft-access").hidden=(!isManual&&forcedOffline)||(!other&&!review)||!!prepared||!!sending||!!captureAbort;
+  q("access-note").textContent=isManual?"Your own captions stay separate. Switch drafts to "+(keyConfigured?"capture a clip for translation.":"try sample captions.") :
+    review?(session.reviewFailed?"Could not check for saved translations.":"There’s also a translation for this video."):
     keyConfigured?"Your sample captions stay separate from translations.":
     "Reviewing a translation. Add a key to translate more, or capture sample captions separately.";
-  q("switch-draft").textContent=review?(session.reviewFailed?"Check again":"Review translation"):keyConfigured?"Open translation draft":"Use offline captions";
+  q("switch-draft").textContent=review?(session.reviewFailed?"Check again":"Review translation"):
+    keyConfigured?"Open translation draft":isManual?"Open sample captions":"Use offline captions";
 }
 async function refreshKeyStatus(opening=false){
   const check=++keyCheck;
@@ -297,14 +327,14 @@ async function refreshKeyStatus(opening=false){
     if(check!==keyCheck)return;
     if(typeof available!=="boolean")throw Error();
     keyConfigured=available;
+    if(q("status").textContent===keyCheckError)say("");
     q("key-status").textContent=forcedOffline?"Offline testing forced":available?"Key configured":"Offline · No key needed for sample captions";
-    q("settings").textContent=available||forcedOffline?"Settings":"Set API key";
   }catch{
     if(check!==keyCheck)return;
     keyConfigured=null;
     q("key-status").textContent="Could not check API key";
     q("settings").textContent="Check key";
-    say("Could not check the API key. Reopen SignSide or check settings.","error");
+    say(keyCheckError,"error");
   }
   if(previous!==keyConfigured&&keyConfigured!==true){
     if(prepared){dispose();say("The key is unavailable. The unsent preview was discarded.");}
@@ -316,21 +346,41 @@ async function refreshKeyStatus(opening=false){
     }
   }
   syncUI();
-  if(keyConfigured===null||host.style.display==="none"||busy||prepared||editor.editing)return;
+  if(isManual||host.style.display==="none"||busy||prepared||editor.editing)return;
+  // An unavailable key check must still leave the video usable for manual
+  // authoring. Capture stays disabled until the worker can confirm the mode.
+  if(keyConfigured===null){if(!session)await restoreCurrent();return;}
   if(keyConfigured&&differentDraft()&&cleanDraft(session.draft)&&!editor.typing)return switchDraft("live");
   if(!installed.length&&(opening||previous!==keyConfigured||!session))await restoreCurrent();
 }
-function draftMessage(state,type,mode,extra={}){return {type,mode,href:state.href,source:state.source,duration:state.duration,...extra};}
+function draftMessage(state,type,mode,extra={}){
+  const source=local?{fileId:state.fileId}:{source:state.source};
+  return {type,mode,href:state.href,...source,duration:state.duration,...extra};
+}
+const draftName=()=>isManual?"My captions":isOffline?"the sample draft":"the translation draft";
+function resetDelete(){
+  q("clear").dataset.confirm="";
+  q("clear").textContent=session?.draft?.saved?"Delete saved captions":"Clear captions";
+  if(q("status").dataset.tone==="confirm-delete")say("");
+}
 function updateStorageLabel(state){
   const d=state?.draft;
   syncDraftAccess();
-  q("clear").dataset.confirm="";
-  q("clear").textContent=d?.saved?"Delete saved captions":"Clear captions";
+  resetDelete();
   q("retry-save").hidden=true;
-  if(!d?.supported){storageStatus(d?.incompatible?"Saved captions have a different video duration. This draft stays in this tab.":"This video has no stable supported ID. Export captions before leaving.",true);return;}
+  if(!d?.supported){
+    const reason=d?.unavailable?"Could not check saved captions. This draft stays in this tab.":
+      d?.incompatible?"Saved captions have a different video duration.":"This video has no stable supported ID.";
+    storageStatus(reason+(d?.incompatible?" This draft stays in this tab.":" Export captions before leaving."),true);
+    return;
+  }
   if(d.pending){storageStatus("Saving captions locally…");return;}
-  if(installed.length&&d.generation!==d.savedGeneration){
+  if(d.generation>0&&d.generation!==d.savedGeneration){
     const retry=d.saveCode!=="draft-conflict"&&d.saveCode!=="draft-limit";
+    if(isManual&&!installed.length){
+      storageStatus("Removal not saved. "+(retry?"Retry local save before leaving.":"Saved captions changed in another tab. Reopen the video to see them."),true);
+      q("retry-save").hidden=!retry;return;
+    }
     const help=retry?" Retry local save or export SRT before leaving.":"";
     const message=retry&&/quota/i.test(d.saveError)?
       "Local storage is full. Export your SRT before leaving, or free space and retry.":
@@ -344,26 +394,41 @@ function cleanDraft(d){return d?.saved&&!d.pending&&d.generation===d.savedGenera
 function snapshot(){
   return {ranges:ranges.map(({start,end})=>({start,end})),cues:installed.map(({start,end,text})=>({start,end,text}))};
 }
+function readDraft(state,name,includeManual=false){
+  const parked=state.parked.get(name);
+  if(parked&&Math.abs(state.duration-parked.duration)>=.5)throw Error("The video duration changed. Return to the original clip.");
+  return parked??request(draftMessage(state,"draft-load",name,{includeManual}));
+}
+async function readManual(state){
+  try{return await readDraft(state,"manual");}
+  catch(error){
+    // An incompatible in-memory draft must stay available for its original
+    // video. A storage outage can safely fall back to export-only editing.
+    if(state.parked.has("manual"))throw error;
+    return {supported:false,unavailable:true};
+  }
+}
 async function loadDraft(state,preferred,reviewSaved=false,switching=false){
   const duration=state.duration;
+  let name=preferred,r=name==="manual"?await readManual(state):await readDraft(state,name,reviewSaved);
+  if(!stillOriginal(state))return false;
+  if(reviewSaved&&r.hasManual)state.hasManual=true;
   // When a key expires, keep previously paid captions available for review.
   // Offline capture always gets its own slot, including for tab-only drafts.
-  const read=async name=>{
-    const local=state.parked.get(name);
-    if(local&&Math.abs(duration-local.duration)>=.5)throw Error("The video duration changed. Return to the original clip.");
-    return local??request(draftMessage(state,"draft-load",name));
-  };
-  let name=preferred,r=await read(name);
-  if(!stillOriginal(state))return false;
   if(reviewSaved&&name==="offline"&&!forcedOffline&&(r.supported||state.parked.has("live"))){
     try{
-      const live=await read("live");
+      const live=await readDraft(state,"live");
       state.reviewFailed=false;state.hasTranslation=!!live.draft;
-      if(!r.draft&&live.draft){r=live;name="live";}
+      if(!r.draft&&!state.hasManual&&live.draft){r=live;name="live";}
     }catch{
       // A damaged or unavailable translation must not hide an offline draft.
       state.reviewFailed=true;
     }
+  }
+  if(reviewSaved&&!r.draft&&state.hasManual&&stillOriginal(state)){
+    const manual=await readDraft(state,"manual");
+    if(manual.draft){r=manual;name="manual";}
+    else state.hasManual=false;
   }
   if(!stillOriginal(state))return false;
   if(duration!==state.video.duration){
@@ -371,6 +436,9 @@ async function loadDraft(state,preferred,reviewSaved=false,switching=false){
     state.duration=state.video.duration;state.needsRestore=true;state.draft=null;
     return false;
   }
+  return activateDraft(state,name,r,switching);
+}
+function activateDraft(state,name,r,switching){
   let leaving;
   if(switching){
     if(name==="offline"&&keyConfigured)return false;
@@ -379,20 +447,29 @@ async function loadDraft(state,preferred,reviewSaved=false,switching=false){
       say("No saved translation is available for this video.");return false;
     }
     if(installed.length&&!cleanDraft(state.draft))
-      leaving={local:state.draft,draft:snapshot(),duration};
-    if(installed.length&&!isOffline)state.hasTranslation=true;
+      leaving={local:state.draft,draft:snapshot(),duration:state.duration};
+    if(installed.length&&state.draft?.mode==="live")state.hasTranslation=true;
+    if(isManual)state.hasManual=!!installed.length;
     if(!r.draft){clear();say("");}
   }
   if(r.draft){
     // The player can reject a native cue even after storage validated the
     // draft. Keep the current track and editing history until it accepts all.
-    install(state.video,r.draft.ranges,r.draft.cues,name==="offline",switching);
+    install(state.video,r.draft.ranges,r.draft.cues,name==="offline",switching,name==="manual");
   }
   if(leaving)state.parked.set(leaving.local.mode,leaving);
-  state.draft=r.local??{supported:r.supported===true,incompatible:r.incompatible===true,revision:r.revision??null,mode:name,saved:!!r.draft,generation:0,savedGeneration:r.draft?0:null,pending:0,tail:Promise.resolve()};
+  const saved=r.saved??!!r.draft;
+  state.draft=r.local??{supported:r.supported===true,incompatible:r.incompatible===true,unavailable:r.unavailable===true,
+    revision:r.revision??null,mode:name,saved,generation:0,savedGeneration:saved?0:null,pending:0,tail:Promise.resolve()};
+  isManual=name==="manual";
+  if(isManual){
+    state.hasManual=!!r.draft;
+    alignManualRange(state.duration);
+    if(!r.draft)refreshTimeline(true);
+  }
   if(name==="live"){state.hasTranslation=!!r.draft;state.reviewFailed=false;}
   if(r.draft){
-    say(r.local?"Tab draft restored.":name==="offline"?"Offline sample captions restored.":"Saved captions restored. No API request made.");
+    say(r.local?"Tab draft restored.":isManual?"Your captions restored.":name==="offline"?"Offline sample captions restored.":"Saved captions restored. No API request made.");
     syncUI();ui.show("draft");
   }
   state.parked.delete(name);
@@ -407,11 +484,132 @@ async function switchDraft(name){
   catch(e){if(stillOriginal(state))say("Could not open the other draft. "+e.message,"error");}
   finally{lock(false);}
 }
-q("switch-draft").onclick=()=>switchDraft(differentDraft()?mode():"live");
+q("switch-draft").onclick=()=>keyConfigured===null?refreshKeyStatus(true):switchDraft(differentDraft()?mode():"live");
+q("open-local").onclick=()=>request({type:"open-local"}).catch(()=>say("Could not open the local player. Try Open local video in Settings.","error"));
+
+// Handwritten and imported subtitles share one full-length draft. They do
+// not need a recording, a key, or permission to read video frames.
+function canAuthor(){
+  return !needsReload&&!busy&&!editor.editing&&!prepared&&!sending&&!captureAbort&&session&&!session.missed&&
+    stillOriginal(session)&&canUseTimeline(session)&&host.style.display!=="none";
+}
+function pauseForWriting(state){
+  editor.flush();
+  cancelReplay();
+  state.video.pause();
+  ui.show("draft");
+}
+function nextCaption(time){
+  if(!canAuthor()||!isManual)return;
+  const range=ranges[0]??{start:0,end:session.duration};
+  if(time!==undefined){
+    const next=subtitles.suggest(range,installed,time);
+    if(!next||next.start<time){say("Caption added. No space remains after this line.","success");return;}
+    seekVideo(session,next.start);
+    time=next.start;
+  }
+  editor.author(range,installed,time??session.video.currentTime);
+}
+q("write-caption").onclick=async()=>{
+  if(!canAuthor())return;
+  const state=session;
+  pauseForWriting(state);
+  if(!isManual){
+    lock(true);
+    try{
+      if(state.draft?.pending)await state.draft.tail;
+      if(!stillOriginal(state)||host.style.display==="none")return;
+      await loadDraft(state,"manual",false,true);
+    }catch(e){
+      if(stillOriginal(state))say("Could not open your captions. "+e.message,"error");
+      return;
+    }finally{lock(false);}
+    if(!stillOriginal(state)||!isManual||installed.length)return;
+    ui.show("draft");
+  }
+  nextCaption();
+};
+let fileTarget=null;
+q("import-srt").onclick=()=>{
+  if(!canAuthor())return;
+  fileTarget=session;
+  q("srt-file").click();
+};
+q("srt-file").oncancel=()=>{fileTarget=null;};
+q("srt-file").onchange=()=>{
+  const input=q("srt-file"),file=input.files?.[0],state=fileTarget;
+  fileTarget=null;input.value="";
+  if(!file)return;
+  if(state&&state!==session){say("The video changed. Choose the SRT again.","error");return;}
+  if(canAuthor())return importFile(file);
+};
+async function importFile(file){
+  const state=session,duration=state.duration;
+  const current=()=>stillOriginal(state)&&host.style.display!=="none"&&state.reading;
+  pauseForWriting(state);
+  state.reading=true;lock(true);
+  let parsed,target;
+  try{
+    if(!/\.srt$/i.test(file.name))throw Error("Choose a SubRip subtitle file ending in .srt.");
+    say("Checking subtitles…");
+    const buffer=await file.arrayBuffer();
+    if(!current())return;
+    parsed=subtitles.parse(subtitles.decode(buffer),duration);
+    if(state.draft?.pending)await state.draft.tail;
+    if(!current())return;
+    target=isManual?{local:state.draft,draft:installed.length?snapshot():null}:await readManual(state);
+    if(!current())return;
+    if(duration!==state.video.duration)throw Error("The video length changed. Choose the SRT again.");
+    say("");
+  }catch(e){
+    if(current()){
+      say("Could not import SRT. "+e.message,"error");
+      q("body").scrollTop=0;
+    }
+    return;
+  }finally{
+    state.reading=false;lock(false);
+  }
+  const previous=target.draft?.cues??[];
+  if(sameCues(previous,parsed.cues)){
+    state.hasManual=true;syncUI();
+    say(isManual?"This SRT matches My captions. No changes made.":
+      "This SRT matches your existing draft. Choose Open my captions to review it.");
+    q(isManual?"import-srt":"write-caption").focus?.({preventScroll:true});
+    q("body").scrollTop=0;
+    return;
+  }
+  const combined=previous.length?subtitles.merge(previous,parsed.cues):null;
+  const exceedsLimit=cues=>cues.length>core.draftLimits.captions||
+    JSON.stringify({ranges:[{start:0,end:duration}],cues}).length>core.draftLimits.characters;
+  const large=exceedsLimit(parsed.cues),mergeLarge=combined&&exceedsLimit(combined);
+  const temporary=(target.local??target).supported!==true;
+  // File and draft reads can finish after the user switches to Capture.
+  ui.show("draft");
+  editor.reviewImport({...parsed,name:file.name,existing:previous.length,canMerge:!!combined,large,mergeLarge,temporary},merge=>{
+    if(!stillOriginal(state)||!editor.importing||busy||duration!==state.video.duration)
+      throw Error("The video changed. Cancel and choose the SRT again.");
+    const cues=merge?combined:parsed.cues;
+    const start=parsed.cues[0].start;
+    const from={time:previous[0]?.start??start,index:0},to={time:start,index:cues.indexOf(parsed.cues[0])};
+    if(isManual&&ranges.length){
+      commitClip(ranges[0],cues,{operation:"import",from,to});
+    }else{
+      const range={start:0,end:duration};
+      // Switch only after approval. A canceled or invalid file never
+      // displaces a native track, a pending save, or the active edit history.
+      activateDraft(state,"manual",{...target,saved:!!target.draft,draft:{ranges:[range],cues}},true);
+      rememberEdit({range,operation:"import",from,to,cues:previous});
+      lock(false);void persistDraft(state);
+    }
+    say(merge?"Captions merged.":"SRT imported. You can undo this change.","success");
+    editor.find(start,ranges[0],to.index);
+  });
+}
 let saveSequence=0;
 function persistDraft(state){
   const d=state?.draft;
-  if(!d?.supported||!installed.length||!stillOriginal(state))return Promise.resolve();
+  if(!d?.supported||(!installed.length&&!isManual)||!stillOriginal(state))return Promise.resolve();
   const generation=++d.generation;
   if(d.saveCode==="draft-conflict"){updateStorageLabel(state);return Promise.resolve();}
   const draft=snapshot();
@@ -421,7 +619,7 @@ function persistDraft(state){
     d.dispatched=generation;d.writeId=++saveSequence;
     const r=await request(draftMessage(state,"draft-save",d.mode,{revision:d.revision,writeId:d.writeId,draft}));
     if(!r.supported)throw Error("This video can no longer be identified.");
-    d.revision=r.revision;d.saved=true;d.savedGeneration=generation;d.saveError=d.saveCode=null;
+    d.revision=r.revision;d.saved=!!draft.cues.length;d.savedGeneration=generation;d.saveError=d.saveCode=null;
   }
   // Dispatch the first write in the same task. On pagehide the document can
   // disappear before another microtask, while queued writes still serialize.
@@ -436,7 +634,7 @@ function persistDraft(state){
 }
 function finishPendingSave(){
   const state=session,d=state?.draft;
-  if(!d?.pending||d.dispatched===d.generation||d.saveCode==="draft-conflict"||!installed.length||!stillOriginal(state))return;
+  if(!d?.pending||d.dispatched===d.generation||d.saveCode==="draft-conflict"||(!installed.length&&!isManual)||!stillOriginal(state))return;
   // A page going away cannot wait for the previous revision. Hand the worker
   // just the latest queued snapshot while the document can still send it.
   void request(draftMessage(state,"draft-save",d.mode,{
@@ -444,7 +642,7 @@ function finishPendingSave(){
   })).catch(()=>{});
 }
 async function restoreCurrent(preferred=mode(),reviewSaved=true){
-  if(keyConfigured===null||busy||installed.length||prepared||session?.missed||editor.editing)return;
+  if(busy||installed.length||prepared||session?.missed||editor.editing||isManual)return;
   lock(true);
   try{
     const v=findVideo();
@@ -452,7 +650,7 @@ async function restoreCurrent(preferred=mode(),reviewSaved=true){
     const state=session;
     if(!playable(v)){state.needsRestore=true;return;}
     state.needsRestore=false;
-    if(stillOriginal(state))await loadDraft(state,preferred,reviewSaved);
+    if(keyConfigured!==null&&stillOriginal(state))await loadDraft(state,preferred,reviewSaved);
   }catch(e){
     if(!session)say(e.message,"error");
     else if(!installed.length)storageStatus("Could not load local captions. "+(e.message||"Try Restore saved captions again."),true);
@@ -481,7 +679,7 @@ function clear(){
     for(const cue of Array.from(track.cues??[]))track.removeCue(cue);
     track.mode="disabled";
   }
-  installed=[];ranges=[];editor.reset();active=null;track=null;isOffline=false;
+  installed=[];ranges=[];editor.reset();active=null;track=null;isOffline=false;isManual=false;
   if(session){session.limit=null;session.landing=null;session.missed=null;}
   q("results").hidden=true;q("cue-list").hidden=true;q("editors").replaceChildren();q("clear").dataset.confirm="";q("clear").textContent="Clear captions";q("retry-save").hidden=true;storageStatus("");
   refreshTimeline(true);syncUI();ui.show("capture");
@@ -493,8 +691,9 @@ function stopSession(){
   if(sending)finishTranslation(sending);
 }
 function close(){
+  if(session)session.reading=false;
   editor.flush();resetPointer();stopPreview();ui.close();captureAbort?.abort();dispose();
-  if(!installed.length&&!sending&&!session?.missed&&!session?.parked.size)stopSession();
+  if(!isManual&&!editor.editing&&!installed.length&&!sending&&!session?.missed&&!session?.parked.size)stopSession();
   host.style.display="none";
 }
 function destroy(){stopSession();dispose();clear();host.style.display="none";}
@@ -502,8 +701,19 @@ function stillOriginal(state){
   const {video,source,srcObject,href}=state;
   return session===state&&video.isConnected&&location.href===href&&video.currentSrc===source&&video.srcObject===srcObject;
 }
+// Players sometimes refine their durations after metadata loads. Keep the
+// editor on the full compatible timeline, without trimming a saved line or
+// losing a caption that Undo or Redo can still bring back.
+function alignManualRange(duration){
+  const range=ranges[0];
+  if(!isManual||!range||!Number.isFinite(duration)||duration<=0||range.end===duration||
+    Math.abs(range.end-duration)>=.5)return;
+  const fits=cue=>cue.end<=duration;
+  if(range.end<duration||installed.every(fits)&&[...past,...future].every(edit=>edit.cues.every(fits)))
+    range.end=duration;
+}
 function watchSource(video){
-  const state={video,source:video.currentSrc,srcObject:video.srcObject,href:location.href,
+  const state={video,source:video.currentSrc,srcObject:video.srcObject,href:location.href,fileId:local?.fileId,
     duration:video.duration,draft:null,parked:new Map(),hasTranslation:false,landing:null,limit:null,needsRestore:false,seeks:0};
   session=state;
   function invalidate(){
@@ -533,6 +743,7 @@ function watchSource(video){
     if(!Object.is(video.duration,state.duration)){
       const was=state.duration;
       state.duration=video.duration;
+      alignManualRange(state.duration);
       resetPointer();state.limit=null;
       const changed=!playable(video)||Math.abs(was-state.duration)>=.5;
       if(changed){
@@ -540,7 +751,7 @@ function watchSource(video){
         if(captureAbort)captureAbort.abort();
         if(prepared){dispose();say("Video duration changed. The unsent preview was discarded.","error");}
       }
-      if(!installed.length&&!state.missed&&!prepared&&(changed||(!sending&&!captureAbort))){
+      if(!installed.length&&!isManual&&!state.missed&&!prepared&&(changed||(!sending&&!captureAbort))){
         if(!sending)state.draft=null;
         state.needsRestore=true;
       }
@@ -574,7 +785,10 @@ function watchSource(video){
       if(q("status").dataset.tone==="jump")say("");
     }
     if(event.type==="seeked"&&state.landing)finishJump(state);
-    if(host.style.display!=="none")refreshTimeline();
+    if(host.style.display!=="none"){
+      if(state.canWrite!==canUseTimeline(state))syncUI();
+      else refreshTimeline();
+    }
     restoreWhenReady();
   }
   for(const event of events)video.addEventListener(event,update);
@@ -606,12 +820,39 @@ function discoverVideo(){
 globalThis.SignSidePanel={toggle(){
   if(host.style.display!=="none"){close();return;}
   host.style.display="block";ui.open();syncUI();
+  // Closing an empty panel can detach its video before a canceled read ends.
+  if(busy&&!session)awaitingVideo=true;
   if(!busy&&!installed.length){
     // A first translation can fail while the panel is closed.
     if(!session||!stillOriginal(session))say("");
   }
   void refreshKeyStatus(true);
 }};
+if(local){
+  // Only the standalone player owns this tab. Never put a leave warning
+  // on a third-party site. Ordinary inline edits flush on pagehide.
+  const unsaved=()=>session?.parked.size||session?.missed||session?.draft?.saveError||
+    installed.length&&!session?.draft?.supported;
+  window.addEventListener("beforeunload",event=>{
+    if(!editor.hasProposal&&!unsaved())return;
+    event.preventDefault();event.returnValue=true;
+  });
+  globalThis.SignSidePanel.openLocal=()=>{
+    host.style.display="block";ui.open();syncUI();void refreshKeyStatus(true);
+  };
+  globalThis.SignSidePanel.releaseLocal=()=>{
+    editor.flush();
+    if(busy||sending||captureAbort||session?.draft?.pending)throw Error("Wait for the current action to finish before opening another video.");
+    if(prepared||editor.editing)throw Error("Finish or cancel the current edit or preview before opening another video.");
+    if(unsaved()&&
+      !window.confirm("Leave this video and discard unsaved changes? Cancel to export your captions first."))return false;
+    destroy();return true;
+  };
+  globalThis.SignSidePanel.importSrt=file=>{
+    if(!canAuthor())return false;
+    void importFile(file);return true;
+  };
+}
 function lock(on){
   busy=on;q("duration").disabled=on;q("custom-duration").disabled=on;
   q("send").disabled=on||!prepared;q("discard").disabled=on;
@@ -629,6 +870,7 @@ function visible(v){
   return b.width>40&&b.height>40&&b.right>0&&b.left<innerWidth&&b.bottom>0&&b.top<innerHeight;
 }
 function findVideo(){
+  if(local?.video)return local.video;
   // Keep a paused jump on the exact player shown in the panel, even if
   // another visible player is now running.
   if(session&&stillOriginal(session)&&visible(session.video))return session.video;
@@ -835,18 +1077,21 @@ const escapeCue=text=>text.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>
 // recorded bytes, credentials, native cues or provider responses. A later
 // capture can be added without undoing or shifting any other clip.
 const editNames={wording:"wording change",timing:"timing change",add:"added caption",
-  split:"caption split",remove:"caption removal",replace:"clip replacement"};
-function editSnapshot(range,operation,time,otherTime=time){
+  split:"caption split",remove:"caption removal",replace:"clip replacement",import:"SRT import"};
+function editDescription(change){
+  return editNames[change.operation]+(isManual?"":" in clip "+(ranges.indexOf(change.range)+1));
+}
+function editSnapshot(range,operation,from,to=from){
   const cues=installed.filter(c=>c.range===range).map(({start,end,text})=>({start,end,text}));
-  return {range,operation,time,otherTime,cues};
+  return {range,operation,from,to,cues};
 }
 function syncEditTools(){
-  const blocked=busy||editor.editing||!!prepared||!installed.length;
-  q("find-caption").disabled=blocked;
+  const blocked=busy||editor.editing||!!prepared||(!installed.length&&!isManual);
+  q("find-caption").disabled=blocked||!installed.length;
   for(const [id,stack,label] of [["undo",past,"Undo"],["redo",future,"Redo"]]){
     const el=q(id),change=stack.at(-1);
     el.disabled=blocked||!change;
-    el.title=label+(change?" "+editNames[change.operation]+" in clip "+(ranges.indexOf(change.range)+1):" last edit");
+    el.title=label+(change?" "+editDescription(change):" last edit");
     el.setAttribute("aria-description",el.title);
   }
 }
@@ -859,20 +1104,20 @@ function rememberEdit(before){
 function historyEdit(from,to){
   const previous=from.at(-1);
   if(!previous||busy||prepared||editor.editing||!session||!stillOriginal(session))return;
-  const {range,time,operation,cues}=previous;
+  const {range,operation,cues}=previous;
   if(!ranges.includes(range))return;
   // A timing change can move a caption past its neighbors. Keep the focus
   // position for each version instead of using the new time on the old list.
-  const current=editSnapshot(range,operation,previous.otherTime,time);
+  const current=editSnapshot(range,operation,previous.to,previous.from);
   try{
     if(replay){cancelReplay();active.pause();}
     writeCues([range],cues,[range]);
   }catch(e){say(e.message,"error");return;}
   from.pop();to.push(current);
-  renderEditors();syncCaptionDisplay();syncUI();
-  say((from===past?"Undid ":"Redid ")+editNames[operation]+" in clip "+(ranges.indexOf(range)+1)+".");
+  renderEditors();syncCaptionDisplay();lock(false);
+  say((from===past?"Undid ":"Redid ")+editDescription(previous)+".");
   void persistDraft(session);
-  editor.find(time,range);
+  if(installed.length)editor.find(previous.from.time,range,previous.from.index);else q("write-caption").focus?.();
 }
 q("undo").onclick=()=>historyEdit(past,future);
 q("redo").onclick=()=>historyEdit(future,past);
@@ -880,25 +1125,30 @@ q("find-caption").onclick=()=>{
   if(!session||!stillOriginal(session)||q("find-caption").disabled)return;
   editor.find(session.video.currentTime);
 };
-function updateWording(item,next,edit){
+function updateWording(item,next,edit,index){
   if(busy||editor.editing||!installed.includes(item)||!session||!stillOriginal(session))return;
   if(!next||next===item.text)return;
   const previous=past.at(-1);
   const continuing=edit&&previous?.edit===edit;
-  const before=continuing?previous:editSnapshot(item.range,"wording",item.start);
+  const before=continuing?previous:editSnapshot(item.range,"wording",{time:item.start,index});
   item.native.text=escapeCue(next);
   item.text=next;syncCaptionDisplay();
   if(!continuing){before.edit=edit;rememberEdit(before);}
   else if(next===edit.initial){past.pop();syncEditTools();}
   // The storage line reports progress. Changing the action banner on blur can
   // move the button the user is pressing between pointerdown and click.
-  if(q("status").dataset.tone==="confirm-delete")say("");
+  resetDelete();
   void persistDraft(session);
 }
 function renderEditors(){
-  editor.render(ranges,installed,isOffline);
-  q("summary").textContent=ranges.length+" captured "+(ranges.length===1?"segment":"segments")+" · "+installed.length+" draft "+(installed.length===1?"caption":"captions");
-  q("summary").hidden=ranges.length===1;
+  editor.render(ranges,installed,isOffline,isManual);
+  resetDelete();
+  q("clear-notice").textContent="This clears only "+draftName()+" for this video, including unsaved changes. Export an SRT first to keep a copy.";
+  q("summary").hidden=isManual||ranges.length===1;
+  q("summary").textContent=isManual?"":ranges.length+" captured "+(ranges.length===1?"segment":"segments")+" · "+installed.length+" draft "+(installed.length===1?"caption":"captions");
+  q("results").hidden=!installed.length;
+  q("remove-draft").hidden=!installed.length;
+  if(isManual){session.hasManual=!!installed.length;refreshTimeline(true);}
   q("cue-list").hidden=false;
 }
 function add(clip,list,offline){
@@ -917,14 +1167,19 @@ function add(clip,list,offline){
 }
 // Construct and attach all replacement cues before removing any originals.
 // A failed native track operation must leave the previous draft intact.
-function writeCues(segments,list,replacedRanges=[]){
+function writeCues(segments,list,replacedRanges=[],manual=isManual){
   const replacing=new Set(replacedRanges);
+  const starts=manual?new Set(list.map(c=>c.start)):null;
   const additions=list.map(({start,end,text})=>{
     const range=segments.find(r=>start>=r.start&&end<=r.end)??
       segments.find(r=>start>=r.start-.001&&end<=r.end+.001);
     if(!range||!Number.isFinite(start)||!Number.isFinite(end)||end<=start||!text.trim())
       throw Error("Check the caption text and its times within this clip.");
-    const native=new VTTCue(start,end,escapeCue(text));
+    // Chrome displays both sides of an exact shared endpoint when paused.
+    // End only the native preview a microsecond early. Keep the source,
+    // editor, saved draft and SRT on their exact millisecond boundaries.
+    const displayEnd=starts?.has(end)?end-Math.min(.000001,(end-start)/2):end;
+    const native=new VTTCue(start,displayEnd,escapeCue(text));
     positionCue(native);
     return {start,end,text,native,range};
   });
@@ -944,9 +1199,20 @@ function writeCues(segments,list,replacedRanges=[]){
   installed=installed.filter(item=>!replacing.has(item.range)).concat(additions);
   installed.sort((a,b)=>a.start-b.start||a.end-b.end);
 }
+function sameCues(left,right){
+  return left.length===right.length&&left.every(({start,end,text},i)=>
+    start===right[i].start&&end===right[i].end&&text===right[i].text);
+}
 function commitClip(range,list,{operation,from,to,retry}){
-  if(busy||prepared||!editor.editing||!session||!stillOriginal(session)||!list.length)
+  if(busy||prepared||!editor.editing||!session||!stillOriginal(session)||(!list.length&&!isManual))
     throw Error("This clip is no longer available.");
+  if(isManual&&!ranges.length){
+    if(operation!=="add"||range.end!==session.video.duration)throw Error("The video changed. Try adding the caption again.");
+    install(session.video,[range],list,false,false,true);
+    rememberEdit({range,operation,from,to,cues:[]});
+    lock(false);say("Caption added.","success");void persistDraft(session);
+    return;
+  }
   if(operation==="create"){
     const missed=session.missed;
     if(!editor.writing||missed?.range!==range||session.draft?.mode!=="live"||
@@ -963,9 +1229,7 @@ function commitClip(range,list,{operation,from,to,retry}){
     throw Error("The video changed. Keep the original captions and check the source before retrying.");
   const before=editSnapshot(range,operation,from,to);
   list.sort((a,b)=>a.start-b.start||a.end-b.end);
-  const unchanged=list.length===before.cues.length&&list.every(({start,end,text},i)=>
-    start===before.cues[i].start&&end===before.cues[i].end&&text===before.cues[i].text);
-  if(unchanged){
+  if(sameCues(list,before.cues)){
     renderEditors();syncCaptionDisplay();lock(false);say("No caption changes.");return;
   }
   cancelReplay();
@@ -973,11 +1237,11 @@ function commitClip(range,list,{operation,from,to,retry}){
   rememberEdit(before);
   renderEditors();syncCaptionDisplay();lock(false);
   const messages={timing:"Timing updated.",add:"Caption added.",split:"Caption split.",remove:"Caption removed.",
-    replace:"Clip "+(ranges.indexOf(range)+1)+" updated."};
+    import:"SRT imported.",replace:"Clip "+(ranges.indexOf(range)+1)+" updated."};
   say(messages[operation],"success");
   void persistDraft(session);
 }
-function install(video,segments,list,offline,switching=false){
+function install(video,segments,list,offline,switching=false,manual=false){
   if(!track){
     active=video;
     track=byVideo.get(active)||active.addTextTrack("subtitles","SignSide draft","en");
@@ -1002,12 +1266,12 @@ function install(video,segments,list,offline,switching=false){
     };
   }
   if(installed.length&&!switching&&offline!==isOffline)throw Error("Open the matching draft before adding a clip.");
-  writeCues(segments,list,switching?ranges:[]);
+  writeCues(segments,list,switching?ranges:[],manual);
   if(switching){
     cancelReplay();past.length=future.length=0;ranges=[];
     session.limit=null;session.landing=null;session.missed=null;
   }
-  isOffline=offline;
+  isOffline=offline;isManual=manual;
   ranges.push(...segments);ranges.sort((a,b)=>a.start-b.start);
   q("results").hidden=false;q("clear").dataset.confirm="";
   q("export").textContent=offline?"Export offline SRT":"Export SRT";
@@ -1222,7 +1486,7 @@ chrome.runtime.onMessage.addListener((message,sender)=>{
     return;
   }
   const job=sending;
-  if(message?.type!=="translation-progress"||
+  if(message?.type!=="translation-progress"||(local&&message.recipient!==local.recipient)||
     !job?.submitted||job.settled||message.requestId!==job.id||!stillOriginal(job.state))return;
   if(!["sending","queued","in_progress"].includes(message.stage))return;
   if(!Number.isSafeInteger(message.sequence)||message.sequence<=job.sequence)return;
@@ -1275,7 +1539,8 @@ q("send").onclick=async event=>{
     if(sending!==job||!stillOriginal(state))return;
     if(!clipStillFits(meta))throw Error("The video changed while preparing the clip. Nothing was sent.");
     job.submitted=true;
-    const pending=request({type:"recognize",requestId:job.id,model:job.model,data,confirmed:true});
+    const pending=request({type:"recognize",requestId:job.id,model:job.model,data,confirmed:true,
+      ...(local?{recipient:local.recipient}:{})});
     data=null;
     const result=await pending;
     if(sending!==job||!stillOriginal(state))return;
@@ -1314,21 +1579,30 @@ q("send").onclick=async event=>{
 };
 q("caption-position").onchange=()=>{if(track)for(const cue of Array.from(track.cues??[]))positionCue(cue);syncCaptionDisplay();};
 q("caption-display").onchange=syncCaptionDisplay;
-q("replay").onclick=()=>{if(installed.length)return replayRange(installed[0].start,ranges[ranges.length-1].end);};
+q("replay").onclick=()=>{if(installed.length)return replayRange(installed[0].start,isManual?
+  installed.reduce((last,c)=>Math.max(last,c.end),0):ranges.at(-1).end);};
 function exportDraft(){
   if(!installed.length||q("export").disabled||!session||!stillOriginal(session))return;
-  const address=URL.createObjectURL(new Blob([core.srt(installed)],{type:"text/plain;charset=utf-8"}));
+  const address=URL.createObjectURL(new Blob([core.srt(installed,isManual)],{type:"text/plain;charset=utf-8"}));
   const a=document.createElement("a");
-  a.href=address;a.download=isOffline?"signside-offline.srt":"signside-draft.srt";
+  a.href=address;a.download=isOffline?"signside-offline.srt":isManual?"signside-captions.srt":"signside-draft.srt";
   a.click();setTimeout(()=>URL.revokeObjectURL(address),3000);
 }
 q("export").onclick=exportDraft;
 q("export-unsaved").onclick=()=>{if(!q("export-unsaved").hidden)exportDraft();};
 q("discard").onclick=()=>{if(busy)return;const retry=!!prepared?.replacing;dispose();ui.show(retry?"draft":"capture");say("Temporary clip discarded. Nothing was sent.")};
 q("clear").onclick=async()=>{
-  if(busy||editor.editing)return;const state=session,d=state?.draft;
-  if(d?.saved||d?.pending){
-    if(q("clear").dataset.confirm!=="yes"){q("clear").dataset.confirm="yes";q("clear").textContent="Confirm delete";say("Click Confirm delete to remove the locally saved captions for this video. Downloaded SRT files are unaffected.","confirm-delete");return;}
+  if(busy||editor.editing||!installed.length)return;
+  const state=session,d=state?.draft;
+  const saved=d?.saved||d?.pending;
+  // A tab-only manual draft can be the creator's only copy of their work.
+  if((saved||isManual)&&q("clear").dataset.confirm!=="yes"){
+    q("clear").dataset.confirm="yes";
+    q("clear").textContent=saved?"Confirm delete":"Confirm clear";
+    say("Choose "+q("clear").textContent+" to remove only "+draftName()+" for this video. Downloaded SRT files are unaffected.","confirm-delete");
+    return;
+  }
+  if(saved){
     lock(true);
     try{
       await d.tail;
@@ -1347,7 +1621,7 @@ q("clear").onclick=async()=>{
     finally{lock(false);}
     if(!stillOriginal(state))return;
   }
-  if(state){if(d?.mode==="live")state.hasTranslation=false;state.draft=null;}
+  if(state){if(d?.mode==="live")state.hasTranslation=false;if(isManual)state.hasManual=false;state.draft=null;}
   dispose();clear();lock(false);say("Caption draft cleared.");
 };
 q("find-video").onclick=discoverVideo;
@@ -1366,7 +1640,7 @@ q("move-panel").onclick=()=>{
 q("close").onclick=close;
 q("settings").onclick=()=>request({type:"options"}).catch(e=>say(e.message,"error"));
 window.addEventListener("pagehide",()=>{editor.flush();finishPendingSave();destroy();});
-ui.open();syncUI();void refreshKeyStatus(true);
+if(!local){ui.open();syncUI();void refreshKeyStatus(true);}
 window.addEventListener("focus",()=>{if(host.style.display!=="none")void refreshKeyStatus();});
 document.addEventListener("visibilitychange",()=>{
   if(document.hidden){editor.flush();stopPreview();}
