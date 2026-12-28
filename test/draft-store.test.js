@@ -30,7 +30,7 @@ test('persist and reopen edited cues after a fresh worker with no credential; st
   const reopened=harness(h.data);const r=await reopened.call('draft-load',{}, {...sender,url:youtube+'&t=25'});
   assert.deepEqual(r.draft,sample);assert.equal(r.revision,saved.revision);
   assert.doesNotMatch(JSON.stringify(h.data),/TwwryRXeJ5I|youtube\.com|blob:|apiKey/);
-  assert.equal((await reopened.call('draft-load',{mode:'demo'})).draft,null);
+  assert.equal((await reopened.call('draft-load',{mode:'offline'})).draft,null);
   assert.equal((await reopened.call('draft-load',{}, {...sender,url:'https://www.youtube.com/watch?v=FENCL9Nln6w'})).draft,null);
   assert.equal((await reopened.call('draft-load',{duration:91})).incompatible,true);
 });
@@ -78,10 +78,91 @@ test('concurrent saves are serialized; stale writer cannot replace an edited dra
   assert.deepEqual(result.map(x=>x.status),['fulfilled','rejected']);
   assert.equal((await h.call('draft-load')).draft.cues[0].text,'A reviewed draft');
 });
-test('reject malformed, mislabeled demo and wrong-page messages; failed protection does not read drafts',async()=>{
+test('a page closing during a save can finish the next edit only after its own exact write',async()=>{
+  const h=harness(),author={...sender,documentId:'author'};
+  const other={...sender,documentId:'other',tab:{id:2}};
+  const final={...sample,cues:[{...sample.cues[0],text:'Last correction before refresh'}]};
+  const exit={revision:null,afterWrite:1,draft:final};
+  const saving=h.call('draft-save',{revision:null,writeId:1,draft:sample},author);
+  const stale=h.call('draft-save',exit,other);
+  const saved=await saving;
+  await assert.rejects(stale,/another tab/);
+  await assert.rejects(h.call('draft-delete',exit,author),/another tab/);
+  await assert.rejects(h.call('draft-save',{...exit,afterWrite:2},author),/another tab/);
+  await assert.rejects(h.call('draft-save',{...exit,revision:'wrong base'},author),/another tab/);
+  await assert.rejects(h.call('draft-save',{revision:null,draft:sample},author),/another tab/);
+  const next=await h.call('draft-save',exit,author);
+  assert.notEqual(next.revision,saved.revision);
+  assert.deepEqual((await h.call('draft-load')).draft,final);
+  await assert.rejects(h.call('draft-save',exit,author),/another tab/);
+  assert.deepEqual(Object.keys(Object.values(h.data)[0]).sort(),['draft','duration','revision']);
+});
+test('the queued snapshot can still save if storage failed before accepting the previous revision',async()=>{
+  const h=harness(),author={...sender,documentId:'author'};
+  const set=h.storage.local.set;
+  let attempts=0;
+  h.storage.local.set=async entry=>{
+    if(++attempts===1)throw Error('Simulated storage failure');
+    return set(entry);
+  };
+  const last={...sample,cues:[{...sample.cues[0],text:'Both edits recovered'}]};
+  const prior=h.call('draft-save',{revision:null,writeId:7,draft:sample},author);
+  const exit=h.call('draft-save',{revision:null,afterWrite:7,draft:last},author);
+  await assert.rejects(prior,/storage failure/);
+  await exit;
+  assert.equal(attempts,2);
+  assert.deepEqual((await h.call('draft-load')).draft,last);
+});
+test('without a matching document or after a worker restart a stale revision always conflicts',async()=>{
+  for(const restart of [false,true]){
+    const h=harness(),author=restart?{...sender,documentId:'author'}:sender;
+    await h.call('draft-save',{revision:null,writeId:3,draft:sample},author);
+    const active=restart?harness(h.data):h;
+    await assert.rejects(active.call('draft-save',{revision:null,afterWrite:3,draft:sample},author),/another tab/);
+  }
+});
+test('a late pagehide cannot undo a newer save or deletion, even if the write number matches',async()=>{
+  for(const type of ['draft-save','draft-delete']){
+    const h=harness(),author={...sender,documentId:'author'};
+    const a=await h.call('draft-save',{revision:null,writeId:1,draft:sample},author);
+    const b=await h.call(type,{revision:a.revision,writeId:1,draft:sample},{...sender,documentId:'other'});
+    await assert.rejects(h.call('draft-save',{revision:null,afterWrite:1,draft:sample},author),/another tab/);
+    const result=await h.call('draft-load');
+    assert.equal(result.revision,b.revision);
+    assert.deepEqual(result.draft,type==='draft-save'?sample:null);
+  }
+});
+test('reject malformed, mislabeled offline and wrong-page messages; failed protection does not read drafts',async()=>{
   const h=harness();await assert.rejects(h.call('draft-save',{revision:null,draft:{...sample,cues:[{start:5,end:7,text:'outside capture'}]}}),/Invalid caption/);
-  await assert.rejects(h.call('draft-save',{mode:'demo',revision:null,draft:sample}),/must be labeled/);
+  await assert.rejects(h.call('draft-save',{mode:'offline',revision:null,draft:sample}),/must be labeled/);
   await assert.rejects(h.call('draft-load',{href:'https://evil.test'}),/video changed/);
   const broken=createDraftStore({local:{get(){throw Error('must not read');}}},async()=>{throw Error('restriction failed');});
   await assert.rejects(broken({type:'draft-load',mode:'live',href:youtube,duration:90},sender),/restriction failed/);
+});
+
+test('long cues round-trip separately in live and offline drafts, and an oversized total never corrupts a previous save',async()=>{
+  const h=harness();
+  for(const mode of ['live','offline']){
+    const text=(mode==='offline'?'[Sample] ':'')+'z'.repeat(9000)+'☀️ Last line';
+    const draft={ranges:sample.ranges,cues:[{...sample.cues[0],text}]};
+    const saved=await h.call('draft-save',{revision:null,mode,draft});
+    assert.deepEqual((await h.call('draft-load',{mode})).draft,draft);
+    const huge={ranges:sample.ranges,cues:[{...sample.cues[0],text:text.repeat(115)}]};
+    await assert.rejects(h.call('draft-save',{mode,revision:saved.revision,draft:huge}),/too large.*export/i);
+    assert.deepEqual((await h.call('draft-load',{mode})).draft,draft);
+  }
+});
+
+test('legacy sample edits reopen in the offline slot without ever joining the live draft',async()=>{
+  const h=harness();
+  const draft={ranges:sample.ranges,cues:[{...sample.cues[0],text:'[Sample] Saved words'}]};
+  const saved=await h.call('draft-save',{mode:'offline',revision:null,draft});
+  const key=Object.keys(h.data)[0];
+  assert.match(key,/^signside:draft:v1:demo:/);
+  h.data[key].draft.cues[0].text='[Demo] Saved words';
+  const loaded=await h.call('draft-load',{mode:'offline'});
+  assert.deepEqual(loaded.draft,draft);
+  assert.equal(loaded.revision,saved.revision);
+  assert.equal((await h.call('draft-load')).draft,null);
+  await assert.rejects(h.call('draft-save',{mode:'offline',revision:saved.revision,draft:h.data[key].draft}),/labeled/);
 });

@@ -26,8 +26,10 @@ export function videoIdentity(href, source) {
 const validTime=n=>typeof n==='number'&&Number.isFinite(n)&&n>=0&&n<=604800;
 const validDuration=n=>validTime(n)&&n>0;
 const compatible=(a,b)=>Math.abs(a-b)<.5;
-function validateDraft(value,duration,mode){
-  if(!Array.isArray(value?.ranges)||!Array.isArray(value?.cues)||!value.ranges.length||!value.cues.length||value.ranges.length>1000||value.cues.length>2000)throw Error('Invalid or oversized caption draft. Export the SRT instead.');
+const draftError=(code,message)=>Object.assign(Error(message),{code});
+function validateDraft(value,duration,mode,restoring=false){
+  if(!Array.isArray(value?.ranges)||!Array.isArray(value?.cues)||!value.ranges.length||!value.cues.length)throw Error('Invalid caption draft.');
+  if(value.ranges.length>1000||value.cues.length>2000)throw draftError('draft-limit','Too many clips or captions to save locally. Export the SRT before leaving.');
   let last=0;
   const ranges=value.ranges.map((r,i)=>{
     if(!validTime(r?.start)||!validTime(r?.end)||r.end<=r.start||r.end>duration+.1||(i&&r.start<last))throw Error('Invalid capture range.');
@@ -35,21 +37,29 @@ function validateDraft(value,duration,mode){
   });
   let start=-1;
   const cues=value.cues.map(c=>{
-    if(!validTime(c?.start)||!validTime(c?.end)||c.end<=c.start||c.start<start||typeof c.text!=='string'||!c.text.trim()||c.text.length>600||!ranges.some(r=>c.start>=r.start-.001&&c.end<=r.end+.001))throw Error('Invalid caption timing or text.');
-    if(mode==='demo'&&!c.text.startsWith('[Demo] '))throw Error('Demo captions must be labeled.');
-    start=c.start;return {start:c.start,end:c.end,text:c.text};
+    if(!validTime(c?.start)||!validTime(c?.end)||c.end<=c.start||c.start<start||typeof c.text!=='string'||!c.text.trim()||!ranges.some(r=>c.start>=r.start-.001&&c.end<=r.end+.001))throw Error('Invalid caption timing or text.');
+    let text=c.text;
+    if(mode==='offline'){
+      if(restoring)text=text.replace(/^\[Demo\] /,'[Sample] ');
+      if(!text.startsWith('[Sample] ')||!text.slice(9).trim())throw Error('Offline captions must be labeled.');
+    }
+    start=c.start;return {start:c.start,end:c.end,text};
   });
   return {ranges,cues};
 }
 async function storageKey(identity,mode){
   const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(identity));
-  return 'signside:draft:v1:'+mode+':'+Array.from(new Uint8Array(digest),n=>n.toString(16).padStart(2,'0')).join('');
+  // Reuse the original offline storage slot so existing sample edits survive.
+  return 'signside:draft:v1:'+(mode==='offline'?'demo':mode)+':'+Array.from(new Uint8Array(digest),n=>n.toString(16).padStart(2,'0')).join('');
 }
 export function createDraftStore(storage,protect){
   let tail=Promise.resolve();
+  // Only the latest successful write for a video can have an unacknowledged
+  // successor on pagehide. Document identifiers never go into local storage.
+  const recentWrites=new Map();
   function run(fn){const work=tail.then(fn);tail=work.catch(()=>{});return work;}
   return (message,sender)=>run(async()=>{
-    if(!['live','demo'].includes(message.mode)||!validDuration(message.duration)||message.href!==sender.url)throw Error('The video changed or cannot be identified.');
+    if(!['live','offline'].includes(message.mode)||!validDuration(message.duration)||message.href!==sender.url)throw Error('The video changed or cannot be identified.');
     const identity=videoIdentity(sender.url,message.source);
     if(!identity)return {supported:false};
     await protect();
@@ -59,14 +69,18 @@ export function createDraftStore(storage,protect){
     if(saved?.draft&&!compatible(saved.duration,message.duration))return {supported:false,incompatible:true};
     if(message.type==='draft-load'){
       // Validate data on read as well. A draft that cannot be trusted is never rendered.
-      const draft=saved?.draft?validateDraft(saved.draft,saved.duration,message.mode):null;
+      const draft=saved?.draft?validateDraft(saved.draft,saved.duration,message.mode,true):null;
       return {supported:true,revision,draft};
     }
-    if(message.revision!==revision)throw Error('Saved captions changed in another tab. Export this draft, then reopen the video to load the current version.');
+    const prior=recentWrites.get(key);
+    const followsOwnWrite=message.type==='draft-save'&&prior&&prior.documentId===sender.documentId&&
+      prior.id===message.afterWrite&&prior.base===message.revision&&prior.revision===revision;
+    if(message.revision!==revision&&!followsOwnWrite)throw draftError('draft-conflict','Saved captions changed in another tab. Export this draft, then reload the video to see the saved version.');
     const next=crypto.randomUUID();
     if(message.type==='draft-delete'){
       // A small tombstone prevents old, in-flight writes from resurrecting deleted text.
       await storage.local.set({[key]:{revision:next}});
+      recentWrites.delete(key);
       return {supported:true,revision:next};
     }
     if(message.type!=='draft-save')throw Error('Unknown draft operation.');
@@ -79,8 +93,11 @@ export function createDraftStore(storage,protect){
     const sameLast=previous&&last&&previous.start===last.start&&previous.end===last.end;
     const duration=sameLast?saved.duration:message.duration;
     const draft=validateDraft(message.draft,duration,message.mode);
-    if(JSON.stringify(draft).length>1000000)throw Error('Saved captions are too large; export the SRT instead.');
+    if(JSON.stringify(draft).length>1000000)throw draftError('draft-limit','Saved captions are too large. Export the full SRT before leaving.');
     await storage.local.set({[key]:{revision:next,duration,draft}});
+    if(sender.documentId&&Number.isSafeInteger(message.writeId)&&message.writeId>0){
+      recentWrites.set(key,{documentId:sender.documentId,id:message.writeId,base:revision,revision:next});
+    }else recentWrites.delete(key);
     return {supported:true,revision:next};
   });
 }

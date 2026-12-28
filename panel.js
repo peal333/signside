@@ -34,7 +34,7 @@ globalThis.SignSidePanelUI = function (root) {
     display:flex;align-items:center;gap:8px;
   }
   .row,.actions,#clock,#clip-heading {flex-wrap:wrap}
-  .muted,small,.note,#hint {font-size:13px;color:var(--muted)}
+  .muted,small,.note {font-size:13px;color:var(--muted)}
   button,select,input,textarea {
     min-width:0;min-height:39px;max-width:100%;font:inherit;color:inherit;
     background:var(--raised);border:1px solid #56777d;border-radius:9px;padding:8px 11px;
@@ -52,11 +52,14 @@ globalThis.SignSidePanelUI = function (root) {
   .brandmark {width:36px;height:36px}
   h2 {font-size:21px;letter-spacing:-.045em;line-height:1.08}
   .subtitle {display:block;font-size:12px;line-height:1.3;margin-top:2px;color:var(--muted)}
+  #panel[data-key="offline"] .subtitle {color:var(--mint);font-weight:600}
   #key-tools {gap:6px;margin-left:auto}
-  #settings,#close {font-size:12px;min-height:33px;padding:6px 9px}
-  #close {width:33px;padding:4px;color:var(--muted)}
-  #close,#settings:not(.primary) {background:transparent;border-color:transparent}
-  #close:hover,#settings:not(.primary):hover {background:var(--raised);border-color:#456269;color:var(--white)}
+  #settings,#close,#move-panel {font-size:12px;min-height:33px;padding:6px 9px}
+  #close,#move-panel {width:33px;padding:4px;color:var(--muted)}
+  #move-panel[data-side=left] .icon {transform:scaleX(-1)}
+  @media (max-width:414px) {#move-panel {display:none}}
+  #close,#move-panel,#settings:not(.primary) {background:transparent;border-color:transparent}
+  #close:hover,#move-panel:hover,#settings:not(.primary):hover {background:var(--raised);border-color:#456269;color:var(--white)}
   #panel[data-key="ready"] #settings::before {content:"";width:7px;height:7px;background:var(--mint);border-radius:50%}
   #tabs {display:grid;grid-template-columns:1fr 1fr;border-bottom:1px solid var(--line);padding-inline:var(--pad);gap:12px}
   #tabs button {position:relative;min-height:41px;padding:4px 2px 9px;background:none;
@@ -65,12 +68,20 @@ globalThis.SignSidePanelUI = function (root) {
   #tabs [aria-selected=true] {color:var(--mint)}
   #tabs [aria-selected=true]::after {content:"";position:absolute;bottom:-1px;inset-inline:0;background:currentColor;height:3px;border-radius:3px 3px 0 0}
   #tabs button:focus-visible {outline-offset:-2px}
-  #count {min-width:20px;padding:2px 6px;background:#29434a;border-radius:6px;font-size:12px;line-height:1.25}
+  #count {flex:none;white-space:nowrap;min-width:20px;padding:2px 6px;background:#29434a;border-radius:6px;font-size:12px;line-height:1.25}
   #tab-draft[aria-selected=true] #count {background:#20463f;color:var(--mint)}
 
   /* The track shows source time. The input's full height is a hit target. */
   #player {--draft-green:#58e498;--clip-orange:#ffad54;background:var(--deep);
     border-bottom:1px solid var(--line);padding:14px var(--pad)}
+  #panel[data-timing=true] #player {padding-block:9px 6px}
+  #panel[data-timing=true] .time {font-size:21px}
+  #panel[data-timing=true] #total {font-size:15px}
+  #panel[data-timing=true] #legend,#panel[data-timing=true] .gap {display:none}
+  @media (min-height:520px) {
+    #panel[data-timing=true] #player {position:sticky;top:0;z-index:1;box-shadow:0 4px 8px #04101335}
+    #panel[data-timing=true] #body {scroll-padding-top:90px}
+  }
   #clock {justify-content:space-between;flex-wrap:wrap}
   .time {font-size:27px;line-height:1.15;letter-spacing:-.04em;font-weight:650;
     font-variant-numeric:tabular-nums;align-items:baseline;gap:7px;flex-wrap:wrap}
@@ -113,6 +124,7 @@ globalThis.SignSidePanelUI = function (root) {
   #player[data-locked=true] #playhead::after {display:none}
   .gap {display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px}
   .gap:has(#jump:not([hidden]),#gap-note:not(:empty)) {margin-top:9px}
+  #panel:has(#tab-draft[aria-selected=true]) .gap:has(#jump:disabled) {display:none}
   #gap-note {font-size:12px;color:var(--muted);flex:1 1 126px}
   #jump {min-height:33px;background:transparent;border-color:#456c69;
     color:var(--mint);padding:6px 9px;font-size:13px}
@@ -124,6 +136,13 @@ globalThis.SignSidePanelUI = function (root) {
   #status[data-tone=error],#storage-status.warning {color:var(--amber);border-left:3px solid var(--amber);
     border-radius:2px 7px 7px 2px;background:#302c26;padding:8px 10px}
   #storage-status {color:var(--mint);font-size:12px}
+  @media (min-height:560px) {
+    #panel:not([data-timing=true]) #body:has([data-unsaved=true]) {
+      --warning-offset:var(--storage-height,135px)}
+    #panel:not([data-timing=true]) #storage-area:has([data-unsaved=true]) {
+      position:sticky;top:0;z-index:1;background:#11252b;padding-bottom:8px}
+    #body:has([data-unsaved=true]) {scroll-padding-top:calc(var(--warning-offset,80px) + 10px)}
+  }
   #work:has(#review:not([hidden])) #storage-status:not(.warning) {display:none}
   #translation {margin-top:15px;border:1px solid #37645e;border-radius:12px;
     background:var(--deep);padding:14px;display:grid;gap:12px}
@@ -144,14 +163,14 @@ globalThis.SignSidePanelUI = function (root) {
   #work:has(#translation:not([hidden])) #storage-status:not(.warning) {display:none}
   #status[data-tone=success] {color:var(--mint);border-left:3px solid var(--mint);
     background:#163730;padding:8px 10px;border-radius:2px 7px 7px 2px;font-weight:590}
-  #retry-save {margin-top:8px}
+  #storage-area button {margin-top:7px;padding:6px 9px;min-height:34px;font-size:12px}
   h3 {font-size:17px;font-weight:680;letter-spacing:-.025em}
   label {display:block;font-size:13px;font-weight:600}
   select,input {display:block;margin-top:5px;width:100%;font-weight:480;font-size:14px}
   #capture-view,#review,#results,#empty-draft {padding-top:15px}
   #intro {font-size:14px;line-height:1.5;margin-bottom:14px}
-  #debug-row {padding:9px 11px;border:1px dashed #8e7656;color:var(--amber);border-radius:9px;margin-bottom:12px}
-  #mode {color:var(--white)}
+  #draft-access {padding:10px 12px;border-radius:9px;margin-top:12px;background:var(--deep);font-size:13px}
+  #switch-draft {margin-top:7px;min-height:34px;padding:5px 9px;color:var(--mint)}
   .settings {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(114px,100%),1fr));gap:10px}
   #capture-tools {display:flex;flex-wrap:wrap;align-items:end;gap:9px}
   #capture-tools .settings {flex:1 1 127px}
@@ -161,12 +180,14 @@ globalThis.SignSidePanelUI = function (root) {
   #cancel {border-color:#eead94;color:#ffceba;background:#352b29}
   .note {align-items:flex-start;gap:7px;margin-top:12px}
   .note .icon {width:16px;height:16px;margin-top:1px;color:var(--mint)}
-  #hint {font-size:12px;margin-top:12px;color:var(--muted)}
+  #replace-note {margin-bottom:8px;color:var(--amber);font-size:13px}
   #clip-heading {justify-content:space-between;gap:5px}
   #clip-heading h3 {display:flex;gap:7px;align-items:center}
   #clip-heading .icon {color:var(--mint)}
   #clip-info {font-size:13px;font-variant-numeric:tabular-nums;color:var(--muted)}
-  #preview {display:block;width:100%;max-height:min(220px,34dvh);border-radius:10px;
+  /* Chrome's standalone media document absolutely positions video elements,
+     including a preview in our shadow tree. Keep it inside the review card. */
+  #preview {position:static;display:block;width:100%;height:auto;max-height:min(220px,34dvh);border-radius:10px;
     background:#040f13;margin:11px 0}
   #send-notice {font-size:13px;line-height:1.5;color:#d6e6e6}
   #clip-model {color:var(--mint);font-weight:680;white-space:nowrap}
@@ -177,6 +198,9 @@ globalThis.SignSidePanelUI = function (root) {
   #discard:enabled:hover {background:var(--raised)}
   #empty-draft {display:grid;gap:10px}
   #empty-draft p {color:var(--muted)}
+  #missed-clip {margin-top:12px}
+  #missed-clip h3 {color:var(--mint);margin-bottom:5px}
+  #missed-clip .edit-box {margin-inline:0}
   #restore {width:100%}
   #summary {font-weight:630;margin-bottom:10px}
   #replay {flex:auto}
@@ -186,18 +210,74 @@ globalThis.SignSidePanelUI = function (root) {
   details[open] summary {color:var(--white)}
   details[open] .settings {margin:0 0 12px}
   #cue-list {padding-top:12px;border-top:1px solid var(--line)}
-  #editors {counter-reset:cue}
-  .cue-editor {display:grid;align-items:center;grid-template-columns:1fr auto;gap:5px 8px;
-    padding:10px 0 13px;counter-increment:cue}
-  .cue-editor + .cue-editor {border-top:1px solid var(--line)}
-  .cue-editor label {display:flex;align-items:center;gap:7px;font-size:12px;color:#c8dcdc;
-    font-variant-numeric:tabular-nums;font-weight:510;letter-spacing:-.01em}
-  .cue-editor label::before {content:counter(cue);font-size:12px;color:var(--mint);font-weight:700}
-  .cue-editor textarea {width:100%;grid-column:1/-1;resize:vertical;min-height:58px;
-    background:var(--deep);border-color:#4e6e75;line-height:1.45}
-  .cue-editor button {grid-row:1;grid-column:2;min-height:31px;padding:5px 4px;
+  #caption-tools {display:flex;align-items:center;flex-wrap:wrap;gap:4px 5px;
+    background:#11252b;padding:6px 0 5px}
+  #caption-tools button {font-size:12px;min-height:34px;gap:5px;padding:6px 8px;
+    background:transparent;color:var(--mint);border-color:#476368}
+  #caption-tools button:enabled:hover {background:var(--raised);border-color:var(--mint)}
+  #caption-tools .icon {width:15px;height:15px}
+  #panel[data-editing=true] #caption-tools {display:none}
+  #find-caption {margin-right:auto}
+  @media(min-height:540px){
+    #panel[data-editing=false] #caption-tools {
+      position:sticky;top:var(--warning-offset,0px);z-index:1;box-shadow:0 5px 8px #11252bbb}
+    #panel[data-editing=false] #body {scroll-padding-top:calc(55px + var(--warning-offset,0px))}
+  }
+  @media(max-width:360px){#caption-tools .icon {display:none}}
+  .clip {margin:13px 0 15px;border:1px solid #406066;border-radius:12px;background:#102329}
+  .clip-header,.cue-editor,.cue-actions,.clip-actions,.edit-actions {display:flex;align-items:center;flex-wrap:wrap;gap:5px}
+  .clip-header {padding:9px 10px;background:#1a373b;border-radius:11px 11px 0 0;justify-content:space-between}
+  .clip-header h4,.edit-box h4 {margin:0;font-size:14px;color:var(--mint)}
+  .clip-time,.cue-time,.edit-box time {font-variant-numeric:tabular-nums;font-size:12px;color:#c8dcdc}
+  .cue-editor {padding:7px 10px 10px;border-top:1px solid var(--line);counter-increment:cue}
+  .cue-editor[data-current=true] {background:#173934;box-shadow:inset 3px 0 var(--mint)}
+  .cue-editor[data-current=true] .cue-time {color:var(--mint)}
+  .cue-warning {color:var(--amber);font-size:13px;flex-basis:100%;order:2}
+  .cue-warning:empty {display:none}
+  .cue-time {font-weight:510;letter-spacing:-.02em;margin-right:auto}
+  .cue-time::before {content:counter(cue);color:var(--mint);font-weight:700;margin-right:7px}
+  #draft-panel textarea,#draft-panel input {width:100%;min-width:0;background:var(--deep);
+    border-color:#587980;line-height:1.4;padding:7px 9px}
+  #draft-panel textarea {display:block;resize:vertical;min-height:58px;flex:1 0 100%;order:1;
+    field-sizing:content;max-height:200px;overflow-wrap:anywhere}
+  /* Override the inline height from a manual drag only while expanded. */
+  #draft-panel textarea[data-expanded=true] {max-height:none;height:auto!important;resize:none}
+  .text-size {display:flex;align-items:center;justify-content:space-between;gap:5px;
+    flex-wrap:wrap;flex-basis:100%;font-size:12px;color:var(--muted)}
+  .text-size button {color:var(--mint);padding:5px 6px;font-size:12px;min-height:30px}
+  #editors textarea:disabled {opacity:1;color:#d5e5e5;-webkit-text-fill-color:currentColor}
+  .cue-editor button,.clip-actions button,.playhead-time {min-height:32px;padding:5px 6px;
     font-size:12px;color:var(--mint);background:transparent;border-color:transparent}
-  .cue-editor button:enabled:hover {background:var(--raised)}
+  .cue-editor button:enabled:hover,.clip-actions button:enabled:hover,.playhead-time:enabled:hover {background:var(--raised)}
+  .cue-editor .timing,.cue-editor .split {border-color:#466b6e}
+  .clip-actions {padding:3px 6px;justify-content:space-between}
+  .clip-actions button {font-size:13px}
+  .clip-actions .redo {color:#c8dcdc}
+  .edit-box {display:grid;grid-template-columns:minmax(0,1fr);gap:11px;margin:8px;padding:11px;border-radius:10px;background:#1b383b;
+    border:1px solid #69aaa1;scroll-margin:12px}
+  .edit-box p {font-size:13px}
+  .edit-heading {display:flex;align-items:center;flex-wrap:wrap;justify-content:space-between;gap:5px}
+  .play-range {padding:6px 9px;min-height:32px;color:var(--white);font-size:12px}
+  .play-range::before {content:"";border:5px solid transparent;border-left:8px solid var(--mint);border-right:0}
+  .play-range[aria-label="Stop range"]::before {border:0;background:var(--mint);width:9px;height:9px}
+  .edit-box .edit-fields {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(115px,100%),1fr));gap:10px}
+  .edit-box input {font-variant-numeric:tabular-nums}
+  .split-time {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(112px,100%),1fr));column-gap:10px}
+  .split-time label {grid-row:span 2}
+  .split-time .time-steps {margin-top:0}
+  .time-steps {display:grid;grid-template-columns:1fr 1fr;gap:4px;margin:5px 0 1px}
+  .time-steps button {padding:3px;min-height:29px;font-size:12px}
+  .playhead-time {width:100%;padding:4px}
+  .edit-box textarea {margin-top:5px}
+  .edit-actions button {padding:7px 10px;min-height:36px;font-size:13px}
+  .edit-actions .remove {margin-left:auto;color:#ffc5b1}
+  .edit-box .error,.edit-box .caution {color:var(--amber)}
+  .edit-box .error:empty {display:none}
+  .proposal {background:var(--deep);padding:8px 10px;border-radius:8px;max-height:220px;overflow:auto}
+  .proposal p + p {margin-top:8px;padding-top:8px;border-top:1px solid var(--line)}
+  .proposal time {display:block;color:var(--mint)}
+  #cue-help {font-size:12px}
+  #editors {counter-reset:cue}
   #remove-draft summary {font-weight:510}
   #clear {margin-top:9px;color:#ffc5b1;background:transparent;border-color:#94604d}
   #clear:enabled:hover,#clear[data-confirm=yes] {background:#4e302c;border-color:#ffc5b1}
@@ -223,8 +303,13 @@ globalThis.SignSidePanelUI = function (root) {
     #replay .icon {display:none}
     #summary {font-size:13px}
     #jump {min-height:34px}
-    .cue-editor {display:flex;flex-direction:column;align-items:stretch}
-    .cue-editor button {align-self:flex-start}
+  }
+  @media (max-width:355px) {
+    .brandmark,#tabs .icon {display:none}
+    #tabs {gap:6px}
+    #tabs button {gap:4px;font-size:13px}
+    #caption-tools {gap:3px}
+    #caption-tools button {padding-inline:6px}
   }
   @media (max-height:320px) {
     #panel {display:block;overflow:auto;overscroll-behavior:contain}
@@ -232,13 +317,14 @@ globalThis.SignSidePanelUI = function (root) {
   }
   @media (forced-colors:active) {
     #tabs [aria-selected=true] {border-bottom:3px solid Highlight}
+    .play-range::before {forced-color-adjust:none;--mint:ButtonText}
     #rail {outline:1px solid CanvasText}
     #pending-range {forced-color-adjust:none;background:repeating-linear-gradient(120deg,CanvasText 0 3px,Canvas 3px 6px)}
     #segments span {forced-color-adjust:none;background:Highlight}
     #playhead {forced-color-adjust:none;background:CanvasText;outline:1px solid Canvas}
   }
 </style>
-<div id="panel" role="region" aria-label="SignSide caption controls" lang="en">
+<div id="panel" role="region" aria-label="SignSide caption controls" lang="en" contenteditable="false">
   <header>
     <div class="brand">
       <svg class="brandmark" viewBox="0 0 40 40" aria-hidden="true">
@@ -246,13 +332,14 @@ globalThis.SignSidePanelUI = function (root) {
         <path d="M10 11h20v15H19l-6 4v-4h-3z" fill="#102228"/>
         <path d="M14 16h12m-12 5h9" stroke="#a3eddc" stroke-width="2.5" stroke-linecap="round"/>
       </svg>
-      <div><h2>SignSide</h2><span class="subtitle">ASL → English</span></div>
+      <div><h2>SignSide</h2><span class="subtitle" id="subtitle">ASL → English</span></div>
     </div>
     <div id="key-tools">
       <div id="key-row">
         <span class="sr" id="key-status" role="status">Checking API key…</span>
         <button id="settings" aria-describedby="key-status">API key</button>
       </div>
+      <button id="move-panel" type="button" aria-label="Move panel left" title="Move panel left">${icon("M3 4v16m10-14-6 6 6 6M7 12h14")}</button>
       <button id="close" type="button" aria-label="Close SignSide" title="Close SignSide">${icon("M6 6l12 12M6 18 18 6")}</button>
     </div>
   </header>
@@ -296,8 +383,15 @@ globalThis.SignSidePanelUI = function (root) {
     </section>
     <div id="work">
       <p id="status" role="status" aria-atomic="true"></p>
-      <p id="storage-status" role="status" aria-atomic="true"></p>
-      <button id="retry-save" hidden>Retry local save</button>
+      <div id="storage-area">
+        <p id="storage-status" role="status" aria-atomic="true"></p>
+        <button id="retry-save" hidden>Retry local save</button>
+        <button id="export-unsaved" class="primary" aria-describedby="storage-status" hidden>Export unsaved SRT</button>
+      </div>
+      <div id="draft-access" hidden>
+        <p id="access-note"></p>
+        <button id="switch-draft" aria-describedby="access-note"></button>
+      </div>
       <div id="capture-panel" role="tabpanel" aria-labelledby="tab-capture">
         <section id="translation" aria-label="Translation progress" hidden>
           <div class="job-meta"><strong id="job-model">Sign-Speak IRIS 5</strong><span id="job-source"></span></div>
@@ -310,9 +404,6 @@ globalThis.SignSidePanelUI = function (root) {
         </section>
         <div id="capture-view">
           <p id="intro"></p>
-          <div id="debug-row" hidden>
-            <label>Debug mode<select id="mode"><option value="live" selected>Sign-Speak IRIS 5</option><option value="demo">Offline demo (sample)</option></select></label>
-          </div>
           <div id="capture-tools">
             <div class="settings">
               <label>Segment length<select id="duration" aria-describedby="limits"><option value="5">5 seconds</option><option value="10" selected>10 seconds</option><option value="15">15 seconds</option><option value="30">30 seconds</option><option value="60">60 seconds</option><option value="custom">Custom</option></select></label>
@@ -323,7 +414,7 @@ globalThis.SignSidePanelUI = function (root) {
             <button class="primary" id="capture" aria-describedby="gap-note limits">${captureIcon}Capture segment</button>
             <button id="cancel" hidden>Cancel capture</button>
           </div>
-          <div class="note" id="limits">${lockIcon}<span>Video only, up to 120 s or 20 MB. Longer clips may use more credits.</span></div>
+          <div class="note" id="limits">${lockIcon}<span id="limits-text"></span></div>
         </div>
         <section id="review" hidden aria-labelledby="preview-title">
           <div id="clip-heading">
@@ -331,6 +422,7 @@ globalThis.SignSidePanelUI = function (root) {
             <span id="clip-info"></span>
           </div>
           <video id="preview" controls muted playsinline aria-label="Temporary captured clip preview"></video>
+          <p id="replace-note" hidden>Retranslating this clip keeps your original captions until you approve the new ones.</p>
           <p id="send-notice">Sign-Speak will use <span id="clip-model"></span> for this video-only clip. Only send it with permission. <strong>Sending may use credits.</strong> Provider retention terms apply.</p>
           <div class="actions">
             <button class="primary" id="send" aria-describedby="send-notice clip-info" disabled>Send clip to Sign-Speak</button>
@@ -340,9 +432,20 @@ globalThis.SignSidePanelUI = function (root) {
       </div>
 
       <div id="draft-panel" role="tabpanel" aria-labelledby="tab-draft" hidden>
+        <section id="missed-clip" hidden>
+          <div id="missed-offer">
+            <h3 id="missed-time"></h3>
+            <p class="muted">Write a caption for this clip without uploading it again. You can add more lines afterward.</p>
+            <div class="actions">
+              <button class="primary" id="write-missing" aria-describedby="missed-time">Write caption</button>
+              <button id="dismiss-missing">Dismiss</button>
+            </div>
+          </div>
+          <div id="manual-form"></div>
+        </section>
         <section id="empty-draft">
           <h3>No subtitles yet</h3>
-          <p>Start with a short segment in Capture. You can edit the wording here, replay each caption and export an SRT.</p>
+          <p>Start with a short segment in Capture. Edit text and timing here, replay each caption and export an SRT.</p>
           <div id="restore-row"><button id="restore">Restore saved captions</button></div>
           <small>You can open a saved draft without an API key.</small>
         </section>
@@ -361,7 +464,14 @@ globalThis.SignSidePanelUI = function (root) {
           </details>
         </div>
         <div id="cue-list" hidden>
-          <p class="muted">Leave a text box to save. Check wording and timing against the signing. SRT uses the original timestamps.</p>
+          <p class="muted" id="cue-help">Pause typing to save. Ctrl or ⌘ + Enter to replay.</p>
+          <div id="caption-tools" role="group" aria-label="Caption editing">
+            <button id="find-caption" title="Find the current or closest caption without moving the video">
+              ${icon("M12 2v4m0 12v4M2 12h4m12 0h4M4 12a8 8 0 1 1 16 0 8 8 0 1 1-16 0Zm6 0a2 2 0 1 1 4 0 2 2 0 1 1-4 0Z")}Find caption
+            </button>
+            <button id="undo" disabled>${icon("M9 5 3 11l6 6M3 11h11a6 6 0 0 1 6 6v2")}Undo</button>
+            <button id="redo" disabled>${icon("m15 5 6 6-6 6m6-6H10a6 6 0 0 0-6 6v2")}Redo</button>
+          </div>
           <div id="editors"></div>
           <details id="remove-draft">
             <summary>Remove draft</summary>
@@ -370,7 +480,6 @@ globalThis.SignSidePanelUI = function (root) {
           </details>
         </div>
       </div>
-      <p id="hint"></p>
     </div>
   </div>
 </div>`;
@@ -409,11 +518,16 @@ globalThis.SignSidePanelUI = function (root) {
       tab(name).tabIndex = current ? 0 : -1;
       q(name + "-panel").hidden = !current;
     }
-    q("hint").hidden = !state.debug;
   }
 
   // Navigation never simulates a click on Capture, Send, or a draft control.
   function show(stage) {
+    if(state.editing&&stage==="draft"){
+      const heading=root.querySelector?.(".edit-box h4");
+      heading?.focus({preventScroll:true});
+      heading?.scrollIntoView({block:"center"});
+      return;
+    }
     selected = stage === "draft" ? "draft" : "capture";
     if (selected !== "draft") cancelDelete();
     updateTabs();
@@ -427,10 +541,16 @@ globalThis.SignSidePanelUI = function (root) {
   function sync(next) {
     const previous = state;
     state = next;
-    const {recording, sending, prepared, hasDraft, count, keyConfigured, debug} = state;
+    const {recording, sending, prepared, hasDraft, count, keyConfigured, editing, forcedOffline} = state;
+    const offline=keyConfigured===false;
     const panel = q("panel");
     panel.dataset.draft = String(hasDraft);
-    panel.dataset.key = keyConfigured ? "ready" : "unset";
+    panel.dataset.editing = String(!!editing);
+    panel.dataset.timing = String(!!state.timing);
+    panel.dataset.key = keyConfigured ? "ready" : offline ? "offline" : "unset";
+    q("subtitle").textContent=forcedOffline?"Offline · Testing":
+      (hasDraft&&state.draftOffline===false||state.missed)&&!keyConfigured?"Translation draft":
+      offline||state.draftOffline?"Offline · Samples":"ASL → English";
     q("settings").title = "Recognition model and API key · " + q("key-status").textContent;
     q("close").title = sending ? "Close panel and keep waiting for translation" : prepared ? "Close and discard private preview" : "Close SignSide";
     q("close").setAttribute?.("aria-label", q("close").title);
@@ -438,16 +558,24 @@ globalThis.SignSidePanelUI = function (root) {
     q("count").textContent = String(count);
     tab("draft").setAttribute?.("aria-label", hasDraft ?
       "Subtitles, " + count + (count === 1 ? " draft caption" : " draft captions") : "Subtitles");
-    q("empty-draft").hidden = hasDraft;
-    const needsKey = !debug && keyConfigured === false;
-    q("intro").hidden = (hasDraft && !needsKey) || recording || (debug && q("mode").value === "demo");
-    q("intro").textContent = needsKey
-      ? "Set your API key to capture a clip and preview it privately before sending. You can review saved drafts without a key."
+    q("empty-draft").hidden = hasDraft || !!state.missed;
+    q("missed-clip").hidden = !state.missed;
+    q("missed-offer").hidden = !!state.writing;
+    q("write-missing").disabled = q("dismiss-missing").disabled =
+      !!(state.busy || editing || previewing() || !state.missed);
+    q("intro").hidden = hasDraft || recording || keyConfigured===null;
+    q("intro").textContent = forcedOffline
+      ? "Offline testing is forced. Captures use sample captions even when a key is saved."
+      : offline
+      ? "Try a short capture with sample captions. Edit the text and timing, replay, then export an SRT. Add a key for ASL translation."
       : "Move the video to the first sign. Capture a short clip, then check the private preview before sending.";
+    q("limits-text").textContent=offline ? "Offline · No upload or translation. Video only, up to 120 s or 20 MB." :
+      "Video only, up to 120 s or 20 MB. Longer clips may use more credits.";
     q("capture-title").textContent = sending ? "Translation" : prepared ? "Preview" : "Capture";
     q("capture-view").hidden = !!previewing();
     q("player").hidden = false;
     tab("draft").disabled = !!(recording || previewing());
+    tab("capture").disabled=!!editing;
     if (tab("draft").disabled) selected = "capture";
     if (!hasDraft) cancelDelete();
     updateTabs();
@@ -476,20 +604,35 @@ globalThis.SignSidePanelUI = function (root) {
       if (!tab(target).disabled) show(target);
     });
   }
+  // A page sees the shadow host as the target of a key event. Players such
+  // as TikTok check its editable attribute before consuming shortcuts like C
+  // in the capture phase, before a textarea can receive them. Mark only our
+  // host while typing. The panel itself stays non-editable.
+  function clearTypingHint(){root.host?.removeAttribute("contenteditable");}
+  root.addEventListener?.("focusin",({target})=>{
+    if(target.tagName==="TEXTAREA"||(target.tagName==="INPUT"&&target.type!=="range"))
+      root.host?.setAttribute("contenteditable","true");
+    else clearTypingHint();
+  });
+  root.addEventListener?.("focusout",clearTypingHint);
+  // Some players toggle playback on Space release. Contain the whole key
+  // sequence inside the panel, leaving native editing and Tab defaults intact.
+  for(const type of ["keydown","keypress","keyup"])
+    root.addEventListener?.(type,event=>event.stopPropagation());
   root.addEventListener?.("keydown", event => {
-    // Keep ordinary player shortcuts from interfering with editing and Tab.
-    if (!event.metaKey && !event.ctrlKey && !event.altKey) event.stopPropagation();
     if (event.key !== "Escape" || event.defaultPrevented || event.isComposing ||
         /^(SELECT|INPUT|TEXTAREA|VIDEO)$/.test(event.target.tagName)) return;
     if (q("remove-draft").open) cancelDelete();
-    else if (!state.recording && !previewing()) q("close").click();
+    else if (!state.recording && !previewing() && !state.editing) q("close").click();
   });
 
   function open() {
     previousFocus = document.activeElement;
-    focus("tab-" + selected);
+    if(state.editing)show("draft");
+    else focus("tab-" + selected);
   }
   function close() {
+    clearTypingHint();
     cancelDelete();
     if (root.activeElement && previousFocus?.isConnected) previousFocus.focus?.({preventScroll:true});
     previousFocus = null;

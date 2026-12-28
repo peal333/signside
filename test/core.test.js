@@ -15,7 +15,7 @@ test("map clip times to original player and clamp out-of-range data",()=>{
 });
 test("sample captions stay labeled and SRT uses original time",()=>{
   assert.deepEqual(c.fixture(6,3).map(x=>[x.start,x.end]),[[6,7],[7,8],[8,9]]);
-  assert(c.fixture(6,3).every(x=>x.text.startsWith("[Demo]")));
+  assert(c.fixture(6,3).every(x=>x.text.startsWith("[Sample]")));
   assert.equal(c.srt([{start:3601.5,end:3602.125,text:"Hello\nworld"}]),"1\n01:00:01,500 --> 01:00:02,125\nHello world\n");
 });
 test("one versioned inline upload, then poll same ID until timed result",async()=>{
@@ -104,6 +104,30 @@ test("earliest usable gap respects tiny holes, seekable windows and the final tw
   assert.deepEqual(c.nextGap(c.draftTimeline([],90)),{start:0,end:90});
 });
 
+test("exact two-second gaps survive rounding in either direction without admitting a shorter gap",()=>{
+  for(const [start,end] of [[2.1,4.1],[.131,2.131],[.137+5,7.137],[.005301,2.005301]]){
+    assert.equal(c.hasCaptureTime(start,end),true);
+    assert.equal(c.hasCaptureTime(start,end-.000001),false);
+    const timeline=c.draftTimeline([{start:0,end:start},{start:end,end:end+3}],end+3);
+    assert.deepEqual(c.nextGap(timeline),{start,end});
+  }
+});
+test("the actual media endpoint bounds sample and provider captions without moving an interior phrase",()=>{
+  const offset=.137,end=5.137,duration=end-offset;
+  const first=1.234567890123;
+  assert.notEqual(offset+duration,end);
+  assert.equal(c.fixture(offset,duration,end).at(-1).end,end);
+  const result=c.cues({segments:[
+    {start:first,end:2,text:"Interior"},
+    {start:2,end:6,text:"Tail"},
+    {start:duration,end:6,text:"Outside"}
+  ]},offset,duration,end);
+  assert.deepEqual(result,[
+    {start:offset+first,end:offset+2,text:"Interior"},
+    {start:offset+2,end,text:"Tail"}
+  ]);
+});
+
 test("report only confirmed stage changes, without additional polls or provider details",async()=>{
   const states=["queued","queued","in_progress","in_progress","completed"],events=[];
   const response=await recognize({key:"x",payload:"x",wait:async()=>{},
@@ -177,4 +201,108 @@ test("translation accepts exactly the four documented IRIS model aliases before 
     await assert.rejects(recognize({key:"fake",payload:"AAAB",model,request}),/Unsupported recognition model/);
   }
   assert.deepEqual(sent,models);
+});
+
+test("length is preserved across recognition, normalization, edits and SRT, including a split surrogate at index 600",async()=>{
+  for(const text of ["word ".repeat(120)+"END","x".repeat(599)+"🌻 and a sentence at the end.","a".repeat(42000)+" Last."]){
+    const result=await recognize({key:"fake",payload:"AAAB",request:async()=>json(job("completed",{
+      segments:[{start:0,end:4,text}]}),202)});
+    const [cue]=c.cues(result,7,4);
+    assert.equal(cue.text,text);
+    assert.equal(c.editedText(text,false),text);
+    assert.equal(c.editedText(text,true),"[Sample] "+text);
+    assert.equal(c.editedText("[Sample] "+text,true),"[Sample] "+text);
+    assert.equal(c.srt([cue]),"1\n00:00:07,000 --> 00:00:11,000\n"+text+"\n");
+  }
+});
+
+test("caption clocks accept video, SRT and seconds notation with millisecond precision",()=>{
+  for(const [input,time] of [["0",0],[" 1.04 ",1.04],[".25",.25],["1:23.500",83.5],
+    ["01:02:03,456",3723.456],["0:10.05",10.05],["120:45",7245],["0,001",.001]]){
+    assert.equal(c.parseCueTime(input),time,input);
+  }
+  for(const input of [""," ","1e4","a","1:","-1","0:60","0:0:60","1:60:00","1:2:3:4",":0","1..0","1.0001","1:2.3.4","Infinity",null]){
+    assert.equal(c.parseCueTime(input),null,String(input));
+  }
+  for(const value of [0,.001,59.999,60,3599.999,3600,600001.235]){
+    assert.equal(c.parseCueTime(c.cueClock(value)),value);
+  }
+  assert.equal(c.cueClock(59.9998),"1:00.000");
+});
+
+test("timing validation rejects overlap, zero length and clip escapes, preserving exact fractional edges",()=>{
+  const range={start:1.00023,end:10.0002};
+  const left={start:1.00023,end:4.12345},right={start:7.9998,end:8.4};
+  const others=[left,right];
+  assert.deepEqual(c.cueTiming(range,others,"4.123","8"),{start:left.end,end:right.start});
+  assert.deepEqual(c.cueTiming(range,others,"8.4","10"),{start:8.4,end:range.end});
+  assert.deepEqual(c.cueTiming(range,[],"1","4.123",left),left);
+  assert.throws(()=>c.cueTiming(range,others,"4","6"),/overlap/);
+  assert.throws(()=>c.cueTiming(range,others,"8.1","9"),/overlap/);
+  for(const [a,b] of [["x","6"],["4",""],["6","5"],["6","6"],["0","3"],["7","11"]]){
+    assert.throws(()=>c.cueTiming(range,[],a,b));
+  }
+});
+
+test("caption gaps use the playhead, then the earliest available time, ignoring invisible rounding gaps",()=>{
+  const range={start:10,end:20};
+  const cues=[{start:10,end:13}];
+  assert.deepEqual(c.captionGap(range,cues,19),{start:13,end:20});
+  cues.push({start:15,end:18});
+  assert.deepEqual(c.captionGap(range,cues,19),{start:18,end:20});
+  assert.deepEqual(c.captionGap(range,cues,10),{start:13,end:15});
+  assert.equal(c.captionGap(range,[{start:10,end:14},{start:14.0001,end:20}],19),null);
+});
+
+test("split suggestions use the cursor and keep emoji, unbroken words and provider labels intact",()=>{
+  const words="Welcome 🧑🏽‍🦻 today we’ll practice fingerspelling.";
+  assert.deepEqual(c.splitText(words,false,8),["Welcome","🧑🏽‍🦻 today we’ll practice fingerspelling."]);
+  assert.deepEqual(c.splitText("[Sample] "+words,true,17),["Welcome","🧑🏽‍🦻 today we’ll practice fingerspelling."]);
+  assert.deepEqual(c.splitText("J-O-R-D-A-N",true,4),["J-O-R-D-A-N",""]);
+  assert.deepEqual(c.splitText("A 🧑🏽‍🦻 B",false,4),["A","🧑🏽‍🦻 B"]);
+  assert.deepEqual(c.splitText("🧑🏽‍🦻",false,2),["🧑🏽‍🦻",""]);
+  assert.deepEqual(c.splitText("[Sample] offered as text",false,8),["[Sample]","offered as text"]);
+  for(const text of ["word ".repeat(120)+"END","x".repeat(6000),"One two three four",words]){
+    for(const pos of [0,11,599,text.length,undefined]){
+      const parts=c.splitText(text,false,pos);
+      assert.equal(parts.filter(Boolean).join(" "),text);
+    }
+  }
+});
+test("splits keep the exact outer boundaries and both lines must survive at SRT precision",()=>{
+  const cue={start:3.000125,end:5.99989};
+  assert.equal(c.splitPoint(cue,5.6),5.6);
+  assert.equal(c.splitPoint(cue,5.95),4.5);
+  assert.equal(c.splitPoint(cue,22),4.5);
+  assert.equal(c.splitPoint({start:10,end:10.001},10.001),null);
+  assert.equal(c.splitPoint({start:10,end:10.002},10.001),10.001);
+  assert.deepEqual(c.splitCue(cue,"0:03.001","First","[Sample] Last",true),[
+    {start:cue.start,end:3.001,text:"[Sample] First"},
+    {start:3.001,end:cue.end,text:"[Sample] Last"}
+  ]);
+  for(const time of ["",3,6,6.1,2,"oops","3.0001"])
+    assert.throws(()=>c.splitCue(cue,time,"a","b",false),/split time/);
+  assert.throws(()=>c.splitCue(cue,"4","a","[Sample]",true),/both captions/);
+  assert.throws(()=>c.splitCue(cue,"4","","b",false),/both captions/);
+});
+
+test("an exact two-second decimal gap is available while even a millisecond less is not",()=>{
+  const timeline=c.draftTimeline([{start:0,end:2.1},{start:4.1,end:8}],8);
+  assert(4.1-2.1<2);
+  assert.equal(c.span(4.1-2.1),"2s");
+  assert.equal(c.span(4.099-2.1),"1.9s");
+  assert.deepEqual(c.nextGap(timeline,{length:1,start:()=>2.1,end:()=>4.1}),{start:2.1,end:4.1});
+  assert.equal(c.nextGap(timeline,{length:1,start:()=>2.1,end:()=>4.099}),null);
+});
+test("opening and applying unchanged timing fields retains sub-millisecond precision across a range of clip lengths",()=>{
+  for(let i=0;i<200;i++){
+    const start=(i*3.2393)%2110,end=start+2+((i*17.5)%113);
+    const r={start,end},cues=c.fixture(start,end-start);
+    for(const item of cues){
+      const others=cues.filter(v=>v!==item);
+      const expected={start:item.start,end:item.end};
+      assert.deepEqual(c.cueTiming(r,others,c.cueClock(item.start),c.cueClock(item.end),item),expected);
+      assert.deepEqual(c.captionGap(r,others,start),expected);
+    }
+  }
 });

@@ -76,7 +76,7 @@
   </section>
   <section class="card" aria-labelledby="api-heading">
     <h2 id="api-heading">Connect Sign-Speak</h2>
-    <p>Use your own API key to create English drafts with IRIS 5. Sending a clip for translation can use credits.</p>
+    <p>Without a key, capture works offline with sample captions. Save a key to translate with IRIS 5. Only sending a clip can use credits.</p>
     <label for="key">Publishable API key</label>
     <input type="password" id="key" placeholder="s8k_pk_…" autocomplete="off" spellcheck="false" aria-describedby="key-help" disabled>
     <small id="key-help">Use a capped publishable key. Never enter a secret or admin key. Leave this field blank to keep your current key. <a href="https://docs.sign-speak.com/authentication.md" target="_blank" rel="noopener noreferrer">Check key types</a></small>
@@ -94,7 +94,7 @@
     </svg>
     <p><strong>Preview before sending.</strong> SignSide captures video without audio. Only send clips you have permission to share. Sign-Speak receives the clip when you choose Send. Supported videos keep a local caption draft you can replay or export without using credits.</p>
   </div>
-  <footer>Return to your video and click the SignSide toolbar icon to open the panel.<span id="debug-note" hidden> Offline samples are enabled in this debug build.</span></footer>
+  <footer>Return to your video and click the SignSide toolbar icon to open the panel.<span id="debug-note" hidden> Offline testing is forced. Sending is disabled, even with a saved key.</span></footer>
 </main>
 <script src="core.js"></script>
 <script src="options.js"></script>

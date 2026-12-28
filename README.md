@@ -1,85 +1,336 @@
-# SignSide 0.6.5
+# SignSide 0.6.6
 
-Chrome extension for creating **draft English subtitles on authorized American Sign Language videos**. Click once to open its controls. Choose a short segment from the current video clock, privately preview the resulting video-only clip, then explicitly approve transfer to Sign-Speak. Replay the original video with a browser-native caption track or an on-page caption overlay. No YouTube integration, extraction tools, Google account, or background recording.
+<img src="icons/signside-128.png" width="68" align="right" alt="SignSide toolbar icon, a dark speech bubble on a mint square">
 
-## Install and translate
-1. Unzip this project. In desktop Chrome, go to `chrome://extensions`, enable Developer mode, choose **Load unpacked**, and select the folder containing `manifest.json`. Pin SignSide to the toolbar.
-2. Open an authorized prerecorded ASL video on a supported HTML5 player, then click the SignSide toolbar icon. The release UI uses Sign-Speak IRIS 5 only. Click **Set API key**, add your own capped publishable key and choose **Save key settings**. With a key configured, this button in the panel is called **Settings**.
-3. Seek to the start of the signing, select a short segment (10 seconds by default), and click **Capture segment**. Check the selected model and private video-only preview, then click **Send clip to Sign-Speak** only if authorized. In **Subtitles**, correct the resulting draft, replay it in place, and export the SRT.
-4. To try a local video, use footage you have permission to process. Serve an authorized MP4 named `authorized.mp4` in `demo/` with `python3 -m http.server 8123 --bind 127.0.0.1` from the project directory. Open `http://127.0.0.1:8123/demo/player-b.html?authorized`. No signer video or credentials are bundled.
+**Draft English subtitles for American Sign Language (ASL) videos in Chrome.**
 
-## Caption a video in segments
+A Deaf teacher can share a signed lesson with English readers without a voice-over.
+Preview each clip before sending it to Sign-Speak IRIS 5, check the English against the signing, and export your corrections as a timed subtitle file (SRT).
 
-- **Capture** and **Subtitles** share a timeline. Click to seek, or drag to preview a time and release to seek once. The white playhead follows the actual video position. A thin guide shows your target. Playback stays paused or playing. Seeking never records or sends a clip.
-- **Seek video** works from the keyboard. Arrow keys move one second, Shift with an arrow moves five, and Page Up or Page Down moves ten. Home and End go to the first and last seekable positions. Gaps in the player's seekable ranges snap to a valid edge. Press Escape to abandon a drag.
-- **Green** marks clips with usable draft subtitles, including restored drafts. “Drafts for 30s of 2m 45s” counts each second of those clips once. Individual subtitles may cover less time. Check wording and timing before publishing.
-- **Striped orange** grows with recorded video, then shows the captured interval during the private preview (**Not sent**) and translation (**Processing**). Seeking is locked during these steps. Canceled, discarded, failed or empty clips add no green marks.
-- **Jump to next gap** pauses the player and moves to the earliest seekable gap of at least two seconds, including earlier holes. It only moves the playhead. Check the displayed position, choose a length, then press **Capture segment** yourself. At that paused position the new clip stops at the next draft boundary if it comes first. Using the timeline or resuming playback clears this limit. Overlapping selections are rejected.
-- If only shorter gaps remain, the panel explains why capture is unavailable. Live and unknown lengths show elapsed time without a duration bar. When a prerecorded player finishes loading, the duration and saved segments appear. If the panel cannot find a player, bring the video into view and choose **Find video**.
-- Use **Left** and **Right** on the tabs to change views. **Tab** moves among controls. During recording, focus moves to **Cancel capture**. The private preview opens on its heading. Only **Send clip to Sign-Speak** starts translation.
-- After you press **Send clip to Sign-Speak**, the panel shows preparation, sending and the queue or translation state reported by Sign-Speak. The clock measures time since you pressed Send. Closing the panel leaves a submitted job running. A timeout may still use credits. Check usage before sending again.
-- **Subtitles** shows the caption count, replay, SRT export, display options, editable text and a separate **Remove draft** section. Supported videos restore automatically. You can also use **Restore saved captions** on the empty Subtitles tab without a key.
+**No key?** Open SignSide on a video and try the whole editing workflow offline with sample captions.
 
-### Developer-only offline sample mode
-Offline QA is deliberately disabled in the release (`debugOffline=false` in `core.js`). To test the capture/replay workflow with no API key or credits, make a **separate development copy** of this folder, set `debugOffline=true`, and load that copy unpacked in Chrome. Generate the silent synthetic fixture using `python3 demo/make-test-video.py` (requires FFmpeg), or use the bundled synthetic file in the judge package. Serve the folder on loopback as above and open `/demo/player-a.html` or `/demo/player-b.html`. In the panel, select **Offline demo (sample)** in the debug-only mode selector. The three `[Demo]` cues are sample text, not a translation. Edit, replay, and export `signside-demo.srt` to exercise original-video timestamps and persistence. In the release build, neither the debug mode selector nor existing demo drafts can be opened. Demo records are not erased. Do not present sample output as live recognition.
+**[Download ZIP](https://github.com/peal333/signside/archive/refs/heads/main.zip)** · [Install](#install-in-chrome) · [Try without a key](#try-without-a-key) · [Edit captions](#fix-a-caption) · [Translate ASL](#translate-an-asl-clip) · [How it works](#how-signside-uses-iris-5) · [Run tests](#run-tests)
 
-## Choose a recognition model
+![The video is paused on “A flower opens.” The SignSide editor shows the same sample line, its original timestamps and the focused Replay cue button.](screenshots/signside-replay.jpg)
 
-In **Settings**, use **Recognition model** to choose a [Sign-Speak IRIS 5 model](https://docs.sign-speak.com/#choosing-a-recognition-model). Chrome saves this choice automatically in the current profile, even when the API key is session-only. You can change it without entering a key.
+*Edited `[Sample]` captions on [MDN’s CC0 flower clip](https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4). The [live test notes](QA-NOTES.md#v050-release-ui-candidate) document a separate IRIS 5 trial with authorized ASL footage.*
 
-| Model | Sign-Speak benchmark guidance |
+## Install in Chrome
+
+Use **desktop Chrome 121 or newer**. One installation covers offline editing and IRIS 5 translation. There’s no build step.
+
+1. [Download the ZIP from GitHub](https://github.com/peal333/signside/archive/refs/heads/main.zip) and extract it.
+   Keep the folder in place while SignSide is installed.
+2. Enter `chrome://extensions` in Chrome’s address bar and enable **Developer mode**.
+3. Click **Load unpacked** and select the extracted `signside-main` folder that contains `manifest.json`.
+4. Open Chrome’s **Extensions** menu (puzzle piece) and pin **SignSide**.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="screenshots/chrome-extensions-dark.png">
+  <img src="screenshots/chrome-extensions.png" alt="Chrome Extensions page with Developer mode on at the upper right and Load unpacked at the left.">
+</picture>
+
+## Try without a key
+
+SignSide starts in **Offline · Samples** when no API key is saved.
+Chrome needs a connection to load the example video. The extension makes no request to Sign-Speak and uses no credits.
+The three sample lines let you try the editor. They do not describe or translate the video.
+
+1. Open the [five-second flower MP4](https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4) in a new Chrome tab.
+   Pause it and click **SignSide** in the toolbar.
+2. Drag the timeline all the way left or focus it and press <kbd>Home</kbd> to reach `0:00`.
+   Leave **10 seconds** selected.
+3. Click **Capture segment** and keep the tab visible at 1×.
+   When the video ends, **Subtitles** opens with three timed captions (cues).
+4. Replace the first line with `A flower opens.`
+   Press <kbd>Tab</kbd> to save, then <kbd>Enter</kbd> on **Replay cue**.
+   The video pauses on your edit. **Replay captions** plays the whole draft.
+5. Choose **Export offline SRT** and open `signside-offline.srt` in a text editor.
+   The `[Sample]` label stays on every offline edit and export.
+
+Compare the first entry with this example. Times can vary slightly.
+
+    1
+    00:00:00,000 --> 00:00:01,685
+    [Sample] A flower opens.
+
+<details>
+<summary><strong>Check the starting screen</strong>, restore edits or start over</summary>
+
+<p><img src="screenshots/offline.png" width="382" alt="SignSide opens in Offline · Samples with Capture segment ready and Set API key available."></p>
+
+- **Already have a key?** In **Settings**, **Forget key** removes it from this Chrome profile. Keep your own copy if you need it again. You can also install SignSide in a fresh Chrome profile.
+- **Reviewing a saved translation?** Select **Use offline captions** to try a separate set of samples. **Review translation** brings the translation back.
+- **Check your edit.** Refresh the flower video and reopen SignSide. All three lines should return with your edit.
+- **Start over.** Export first, then choose **Remove draft → Delete saved captions → Confirm delete**.
+
+</details>
+
+## Fix a caption
+
+Use the same **Subtitles** controls for offline samples and translations. Each clip keeps its place on the original video timeline.
+
+1. **Adjust the timing.** On the first flower caption, click **Timing**. Change **End** to `0:01.000`.
+   Use **Play range** to check your change on the video before choosing **Apply timing**.
+   You can also pause on a frame and choose **Use playhead** under Start or End. The ±0.1 s buttons and <kbd>↑</kbd> / <kbd>↓</kbd> make small adjustments.
+2. **Fill a missing phrase.** Choose **+ Add caption** for that clip. SignSide fills in the open interval, here `0:01.000` to about `0:01.685`.
+   Type `The petals unfold.` and choose **Add caption**. Replay the new line. The draft now has four captions.
+3. **Check the result.** Export again. The first line ends when the second begins. Later lines keep their times.
+   Edits, replay and export use no API credits.
+
+<p align="center">
+  <a href="screenshots/caption-timing.png"><img src="screenshots/caption-timing.png" width="46%" alt="Timing for caption 1 with the new end at one second, tenth-second adjustments and Use playhead buttons."></a>
+  <a href="screenshots/caption-add.png"><img src="screenshots/caption-add.png" width="46%" alt="Add caption offers the new gap from 1.000 to 1.685 seconds with The petals unfold ready to add."></a>
+</p>
+
+The highlighted caption follows playback. **Find caption** jumps to the current or nearest line without moving the video.
+Text saves after a short pause or when you leave the box.
+Press <kbd>Ctrl</kbd> + <kbd>Enter</kbd> or <kbd>⌘</kbd> + <kbd>Enter</kbd> to save and replay one line.
+
+<details>
+<summary><strong>Split a long caption, remove a line or undo an edit</strong></summary>
+
+- **Read the full caption.** If the words extend past the text box, choose **Expand text**.
+  The count beside it excludes the offline label. **Collapse text** restores the previous box height.
+- **Split one line into two.** Put the text cursor between phrases, then choose **Split**.
+  Check the suggested words and set **Split time** where the next phrase starts.
+  **Play range** previews both lines. **Apply split** keeps the start and end of the original caption.
+- **Add when there’s no gap.** Seek inside the caption you want to shorten and choose **+ Add caption**.
+  **Shorten & add** keeps the original wording and ends that caption at the start of the new line.
+- **Remove a line.** Choose **Timing → Remove** and confirm. Each clip needs at least one caption.
+- **Undo** and **Redo** cover the last 30 edits in this open draft, including accepted replacements.
+  History clears when you reload the page, switch videos or drafts, or delete the draft. Export first if you need an earlier version.
+
+</details>
+
+<details>
+<summary><strong>Retry one clip</strong> and compare it with your edits</summary>
+
+Choose **Recapture** for fresh offline samples or **Retranslate** for a new IRIS 5 result.
+**Capture again** returns to that clip’s original start and length.
+With a key, review the private preview and choose **Send clip to Sign-Speak** only if you want to spend credits on another request.
+Compare the proposed captions with your edits. **Use new captions** replaces just that clip. **Keep original** leaves it untouched.
+If recording or translation fails, the existing draft stays in place. Undoing a replacement restores your words without a new request. It cannot refund credits.
+
+</details>
+
+<p align="center">
+  <a href="screenshots/caption-split.png"><img src="screenshots/caption-split.png" width="46%" alt="Split caption 1 at one second, with A flower opens and The petals unfold in two editable fields."></a>
+  <a href="screenshots/compare-captions.png"><img src="screenshots/compare-captions.png" width="46%" alt="A recaptured clip offers three sample captions above the original edit, with Use new captions and Keep original."></a>
+</p>
+
+## Translate an ASL clip
+
+Use an authorized ASL recording and Chrome with H.264 MP4 recording support.
+Confirm everyone in the clip agrees to share it with Sign-Speak.
+No signer footage or real keys are bundled.
+
+<details>
+<summary><strong>Use a local MP4</strong></summary>
+
+Use [Node.js](https://nodejs.org/en/download) with npm.
+On first use, `npx` may ask to download [http-server](https://github.com/http-party/http-server), which supports the byte ranges Chrome needs for seeking.
+
+1. Put your clip at `demo/authorized.mp4`. Keep private clips out of version control.
+2. Open a terminal in `signside-main` and start the server.
+
+   `npx http-server@14.1.1 demo -a 127.0.0.1 -p 8123 -c-1`
+
+3. Open [Player B with your video](http://127.0.0.1:8123/player-b.html?authorized).
+   Drafts on this `?authorized` page are temporary.
+   **Export before refreshing or leaving.** Stop the server with <kbd>Ctrl</kbd> + <kbd>C</kbd> when finished.
+
+</details>
+
+1. Click **SignSide → Set API key**.
+   Enter a [capped publishable key](https://docs.sign-speak.com/authentication) (`s8k_pk_`) from your [Sign-Speak account](https://client.sign-speak.com/).
+   Never enter a secret or admin key.
+2. Start with **Glance**. For a session-only key, uncheck **Remember key on this device**.
+   Click **Save key settings**. Back on the video, **Settings** replaces **Set API key**.
+   If sample edits are still open, finish or cancel them and choose **Open translation draft** when prompted.
+3. Pause at the start of a complete phrase.
+   Choose a length and click **Capture segment**.
+   Keep the tab visible at 1× without seeking.
+4. Watch the **Private preview** and check the range and model.
+   **Not sent** means the clip is local.
+   Choose **Discard** to start over or **Send clip to Sign-Speak** to translate.
+   Sending may use credits.
+5. Follow the translation status. When timed English captions arrive, **Subtitles** opens automatically.
+   Check each line against the signing. Edits save when you pause typing or leave the box.
+   If the panel covers the signer, use the arrow beside Settings to move it to the other side.
+   If captions cover the signer’s hands, choose **Caption display → Caption position → Top**.
+6. **Export SRT** saves the captions chronologically in `signside-draft.srt`.
+   The video stays unchanged. Have a fluent ASL reviewer check meaning and timing before publishing.
+
+**No usable captions for a new clip?** If the translation finishes without timed lines, choose **Write caption**.
+Use **Play range** to review the signing, type the first line and set its times. **Add caption** keeps the original clip bounds so you can fill in more phrases locally.
+No additional upload is needed. A pending or failed request may still use credits.
+
+<p align="center">
+  <a href="screenshots/settings.png"><img src="screenshots/settings.png" width="56%" alt="Open full-size Settings showing IRIS 5 Glance, a blank key field and Remember key on this device checked."></a>
+  <a href="screenshots/private-preview.jpg"><img src="screenshots/private-preview.jpg" width="39%" alt="Open the full-size Private preview of an unsent clip with its source times, model, Send and Discard controls."></a>
+</p>
+
+*Settings and a private preview with a test key. The orange stripes mark a local clip awaiting your decision.
+This flower clip was discarded without sending it.*
+
+**Why review matters.** In a [two-clip ASL trial on 0.3.1](https://github.com/peal333/signside/commit/b12b825c1ef596b0d609e2856a80a3df77198b95), IRIS 5 returned usable timings but missed the meaning of the second phrase.
+The reviewer corrected it and exported both lines together at no extra API cost.
+
+## Caption in any order
+
+On the 30-second test video, capture five seconds at `0:12`, then five at `0:02`.
+The green spans show ten seconds of draft coverage.
+**Jump to next gap** pauses at `0:00` without recording.
+Click **Capture segment** to fill just the missing two seconds.
+The next gap starts near `0:07`.
+
+<p align="center">
+  <a href="screenshots/gap-before.png"><img src="screenshots/gap-before.png" width="48%" alt="Before filling the gap, two clips cover 10 of 30 seconds. At 0:00, the next draft starts in two seconds."></a>
+  <a href="screenshots/gap-after.png"><img src="screenshots/gap-after.png" width="48%" alt="After filling the first two seconds, drafts cover 12 seconds. The next gap starts at 0:07."></a>
+</p>
+
+<details>
+<summary><strong>Try this timeline</strong> with the silent 30-second test video</summary>
+
+Use [SignSide without a key](#try-without-a-key).
+You’ll need [Python 3](https://www.python.org/downloads/), [FFmpeg](https://ffmpeg.org/download.html) with `libx264` and [Node.js](https://nodejs.org/en/download) with npm.
+On first use, `npx` may download [http-server](https://github.com/http-party/http-server).
+
+1. In `signside-main`, run `python3 demo/make-test-video.py` in a terminal.
+   Start the server from the same folder.
+
+   `npx http-server@14.1.1 demo -a 127.0.0.1 -p 8123 -c-1`
+
+2. Open [Player B](http://127.0.0.1:8123/player-b.html), click **SignSide** and choose **5 seconds**.
+3. Focus the **Seek video** timeline.
+   Press <kbd>Home</kbd>, <kbd>Page Up</kbd>, then <kbd>Right Arrow</kbd> twice to reach `0:12`.
+   Click **Capture segment**.
+4. Return to **Capture**.
+   Focus the timeline and press <kbd>Home</kbd> followed by <kbd>Right Arrow</kbd> twice to reach `0:02`.
+   Capture again. Expect two spans and six cues.
+5. Choose **Jump to next gap**, then **Capture segment**.
+   Wait for the two-second capture to finish.
+   Jump again.
+6. In **Subtitles**, edit a line and export.
+   Open [Player A](http://127.0.0.1:8123/player-a.html) and click **SignSide**.
+   Verify all nine cues, including your edit and the original times.
+   Stop the server with <kbd>Ctrl</kbd> + <kbd>C</kbd>.
+
+</details>
+
+<details>
+<summary>Keyboard controls, capture limits and playback</summary>
+
+- From **Capture** or **Subtitles**, press <kbd>Tab</kbd> once to focus **Seek video**.
+  Use the left or right arrow on the tabs to switch views.
+  During recording, focus moves to **Cancel capture**.
+- On the timeline, arrows move one second, **Shift + arrow** five and **Page Up / Down** ten.
+  **Home / End** jump to the seekable limits.
+  **Esc** cancels a drag.
+- Select 5, 10, 15, 30 or 60 seconds, or **Custom** for 2–120 whole seconds.
+  Clips are limited to 20 MB. Striped orange shows recording, preview or processing.
+  Seeking is locked during these steps.
+- **Jump to next gap** finds the earliest seekable gap of at least two seconds.
+  Seeking or resuming playback clears its limit.
+  Overlaps are rejected. Green spans measure captured intervals, including pauses between cues.
+- **Timing** accepts seconds, video times such as `1:23.500` and SRT times such as `00:01:23,500`.
+  Keep each line inside its clip and clear of neighboring captions. **Esc** cancels an open edit form.
+- **Auto** uses an overlay when the player sets the video element’s opacity to zero.
+  Try **Native** or **Overlay** manually.
+  Fullscreen uses the native track. Position and display choices do not change the SRT.
+
+</details>
+
+## How SignSide uses IRIS 5
+
+The 0.1.0 prototype ran offline.
+The [IRIS 5 Hackathon](https://www.sign-speak.com/hackathon) version adds translation for approved clips, a private preview, checks for video changes, a keyboard-accessible timeline, saved corrections and combined SRT export.
+
+1. **Capture locally.** Clicking SignSide grants [temporary access to the tab](https://developer.chrome.com/docs/extensions/develop/concepts/activeTab).
+   The [capture code](content.js) draws only video frames to a canvas.
+   Audio, comments and the rest of the page stay out of the clip.
+2. **Translate on approval.** The [worker](worker.js) sends one video-only MP4 inline to [`POST /v1/sign/translations`](https://docs.sign-speak.com/api-reference/sign/translate-a-sign-language-video-to-text).
+   If the `202 Accepted` response reports a pending job, the [API adapter](api.js) polls `GET /v1/sign/translations/{id}` up to 64 times.
+   SignSide never resubmits automatically. A late result can’t attach to a different video.
+3. **Keep the original clock.** The [timing code](core.js) trims cues to the clip’s boundaries and adds its start time.
+   In the [timing test](test/content.test.js), a phrase 1.25 seconds into a clip captured at `0:12` starts at `00:00:13,250`.
+
+<details>
+<summary>Model choice, credits and retention</summary>
+
+Select **Recognition model** in **Settings**. [Sign-Speak’s model guide](https://docs.sign-speak.com/#choosing-a-recognition-model) describes **Glimpse** for speed, **Glance** for balance (default), **View** for short utterances and **Gaze** for longer video.
+The choice saves locally. Each capture keeps the model it started with.
+
+Closing the panel or changing videos discards an unsent preview.
+Once submitted, a job may still run after you close the panel.
+Check usage after a timeout before sending again. [Sign-Speak’s terms](https://www.sign-speak.com/legal/customer) and your provider retention settings apply to sent clips.
+
+</details>
+
+<details>
+<summary>Saved drafts, keys and deletion</summary>
+
+- **Saved locally.** [Drafts](draft-store.js) store text, timing, ranges, duration and revision under a hashed video ID.
+  Clips, full API responses and raw URLs stay out of storage.
+  Samples and translations use separate drafts for the same video.
+- **Reopen a video.** Regular YouTube watch pages, standalone TikToks, numeric Vimeo pages without an access hash and query-free same-origin media can restore drafts automatically.
+  A duration change of 0.5 seconds or more blocks restoration.
+- **Recover edits.** You can **Restore saved captions** without a key.
+  SignSide has no per-caption character limit. Local saves support up to 1,000 clips and 2,000 captions, subject to the overall draft size and available storage.
+  For temporary storage failures, choose **Retry local save**.
+  If a save fails, **Export unsaved SRT** downloads the full current draft. Neither action uses credits.
+  If another tab saved changes first, export your current edit, then reload the video and reopen SignSide to see the saved version.
+- **Storage and deletion.** Chrome restricts drafts and [keys](key-store.js) to trusted extension contexts.
+  SignSide doesn’t sync or encrypt them.
+  **Forget key** clears the key from local and session storage.
+  Deleting captions leaves a revision marker.
+  Exported files and provider data are separate.
+
+</details>
+
+## Run tests
+
+Open a terminal in the extracted folder.
+Use [Node.js](https://nodejs.org/en/download) (tested with Node 24).
+The suite needs no additional packages, API key or network access.
+
+    node --test
+
+The suite simulates players and [IRIS 5 jobs](test/core.test.js).
+It covers offline and live draft separation, editing, undo and redo, clip retries, long captions and SRT export.
+The [latest QA notes](QA-NOTES.md#offline-capture-and-caption-editing) document 201 passing tests and the Chrome walkthrough.
+
+<details>
+<summary>Developer check with a saved key</summary>
+
+To force offline testing, set `const debugOffline=true;` in [core.js](core.js), reload the unpacked extension in `chrome://extensions` and refresh the video tab.
+The panel shows **Offline · Testing** and the worker blocks translation even when a key is saved.
+Restore `const debugOffline=false;`, reload and refresh to resume normal key detection.
+
+</details>
+
+<details>
+<summary>Player compatibility and troubleshooting</summary>
+
+These results apply to specific Chrome layouts on macOS.
+A working player doesn’t grant permission to share its content.
+SignSide needs a prerecorded, top-level HTML5 video with readable frames.
+Live streams, protected media and cross-origin frames are outside its scope.
+
+| Player | Observed behavior |
 | --- | --- |
-| Glimpse (`iris.5.glimpse`) | Fastest of the four |
-| Glance (`iris.5.glance`) | Default balance of speed and accuracy |
-| View (`iris.5.view`) | Highest short-utterance meaning score |
-| Gaze (`iris.5.gaze`) | Highest long-form video score |
+| [Local HTML5](http://127.0.0.1:8123/player-a.html) · [MDN MP4](https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4) | Offline capture, timing edits, adding a line, replay, export and restoring drafts passed. |
+| [YouTube](https://www.youtube.com/watch?v=TwwryRXeJ5I) · [TikTok](https://www.tiktok.com/@scarlet_may.1/video/6891028591107263749) | Offline capture, retiming, adding a line, replay and export passed. TikTok used the overlay. |
+| [Facebook Video](https://www.facebook.com/aimediaAUS/videos/10155826910939220/) · [Instagram Reels](https://www.instagram.com/reel/DczbOBKDPlN/) | The same offline checks passed. Export before leaving the tab. |
+| [Vimeo](https://vimeo.com/236432490) · [Rumble](https://rumble.com/v7cbcte-have-you-left-your-first-love-yeshuas-letter-to-ephesus-asl-bible-story-216.html) | Passed offline in 0.4.0. A later Vimeo check encountered verification and Rumble playback stalled. |
+| Reddit · Library of Congress | Unverified. Access checks prevented playback. |
+| [Dailymotion](https://www.dailymotion.com/video/x829yw0) · [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Whole_Earth,_Night.ogv) | Dailymotion exposed no visible top-level video, including in player-only view. Commons blocked canvas access. |
 
-Each capture keeps the model selected when it began. Check its name in the private preview before sending. If you want a different model for that clip, discard the preview, change Settings and capture again. The selected model also appears during translation. Changing models leaves saved subtitles and timings intact. Existing installations without a valid selection use Glance.
+If the panel cannot find a player or says **Video changed**, bring the video into view, wait for it to load and select **Find video**.
+Some sites replace their player while loading. This checks for a saved draft without recording again.
+If Chrome blocks frame access, try your own MP4 in the local player.
 
-## Live IRIS 5
-- Use **Set API key** or **Settings** to enter your own capped Sign-Speak **publishable** key (starts with `s8k_pk_`) in the extension options. Do not enter a secret or admin key. See [key types](https://docs.sign-speak.com/authentication.md). By default **Remember key on this device** is checked. **Save key settings** stores the capped publishable key locally in this Chrome profile (not synced or encrypted by SignSide), restricted to trusted extension contexts. Uncheck and save to move the existing key to session storage instead. The preference persists even after **Forget key**, which removes the key from both areas. The key is never sent to the web page or bundled in this project. Don’t share the key with anyone.
-- Choose 5, 10 (default), 15, 30 or 60 seconds, or Custom (whole seconds, 2–120). The browser stops early if the video naturally ends. Longer clips may use more credits; the maximum local clip is 20 MB. Keep the tab visible and the player at 1×. The extension pauses to show the temporary, video-only clip. Check what was captured and review the permission notice, then explicitly click **Send clip to Sign-Speak** if authorized. This can consume your API quota.
-- Use the **Caption position** selector to move the caption box between the bottom (default) and top of the video. The narrower box allows wrapping without changing text, cue timing, or issuing a new translation. **Caption display: Auto** uses a separate overlay when the underlying video element has zero opacity (as observed on TikTok). Native and Overlay can also be selected manually; fullscreen uses the native track. The extension sends directly to the fixed Sign-Speak endpoint with an explicit video-only clip and adds only timed cues from a completed job that fall in the recorded span. **Capture segment** adds each non-overlapping clip to the same video draft. The selection must not overlap a previous successful capture; seek to an uncaptured part. An unsent, failed, or discarded clip does not erase earlier cues. Edit a caption and leave its text box to save the wording. Replay one cue or the whole draft. **Export SRT** saves all draft cues in chronological order, with timestamps relative to the original video's clock. Supported video IDs automatically save draft text, timings and capture ranges locally after a successful translation and each committed edit. Reopening SignSide restores the saved draft without API calls; saved live captions can replay/export even if the key is forgotten. Developer-only offline demo records are separate and labeled. Delete saved captions requires a second click and removes only that local record, not exported SRTs or provider data. Session-only drafts and failed saves remain exportable; export before leaving. A fluent ASL reviewer should check wording and timing before publishing.
-- This version targets the documented [versioned translation API](https://docs.sign-speak.com/api-reference/sign/translate-a-sign-language-video-to-text.md): one asynchronous job with a small [inline MP4](https://docs.sign-speak.com/guides/inputs.md) using the model shown in the preview. It polls by job ID, adds only timed text, and does not call the Files upload endpoint or download a provider caption file. There is no automatic resubmission. Leaving the source stops local use of the clip or result; it does not cancel a job already sent to the provider. A timed-out job can still use quota.
-- v0.1.0 is kept as the pre-window offline baseline; this adapter and the source-change guards are new work. The owner reported a successful short live Chrome trial on v0.2.0; the persistence and streamlined send changes in v0.2.1–0.2.2 are mock-tested only. The included automated tests use fixtures, not real ASL output.
+</details>
 
-## Saved captions and privacy
-- Stable IDs: YouTube regular watch pages, TikTok standalone video URLs, Vimeo numeric video pages without unlisted-access hash, and ordinary query-free same-origin HTTP(S) media URLs. For generic, signed, CORS-restricted, embedded, unknown, or changed media the extension may use session-only drafts. It refuses to restore records when the source duration differs. This is a conservative initial implementation and does not guarantee persistence for every player or edited/replaced video.
-- Each draft stores only caption text, original timings, captured ranges, duration and revision in the extension’s local Chrome profile, with hashed video identity and separate demo/live namespaces. No raw page/source URLs, clips, or provider payloads are saved. Local storage is not encrypted by SignSide or synced across devices; no automatic eviction. It is restricted to trusted extension contexts. The newest caption snapshot must be saved before switching modes. If a local write fails, the latest edits remain exportable; Retry local save attempts only local storage, never another recognition request. Export the in-memory SRT before leaving if the save cannot be recovered. Conflicting edits from another tab are rejected rather than silently overwriting saved captions. Delete removes the captions and retains only an opaque revision marker to prevent stale writes. Uninstalling the extension or clearing its data may remove saved drafts.
-- The header shows key readiness without exposing the key. Opening the panel, restoring captions, jumping, replaying, editing and exporting use no translation credits.
-
-## Tested player compatibility
-
-Real desktop Chrome on macOS, December 25, 2026. These are individual tests of the indicated player layouts, not guarantees for every video or browser. Persistent drafts are independently verified on localhost, YouTube, Vimeo and TikTok; Facebook, Instagram and Rumble screenshots/replays were session-only. Offline tests use labeled sample captions and do not contact IRIS 5.
-
-| Website / player | Status | Observed behavior |
-| --- | --- | --- |
-| Local HTML5 player (localhost) | Live + offline confirmed | v0.3.1 live test: two consecutive video-only captures of a 10.719 s authorized ASL sample returned two timed IRIS 5 cues. Both cues were edited, visibly replayed and exported in one correctly timed SRT. v0.3.0 offline six-cue export also passed. |
-| [YouTube](https://www.youtube.com/watch?v=TwwryRXeJ5I) (regular watch page) | Live + offline + persistence confirmed | Owner reported live output earlier. v0.3.0 captured 10 seconds (3.813–13.822 s), replayed native sample cues and paused at the end. v0.4.0 saved a separate offline capture and restored it after both URL time-parameter change and Chrome restart. |
-| [Vimeo](https://vimeo.com/236432490) (regular watch page) | Offline + persistence confirmed | v0.3.0 captured 10 seconds (0.016–10.019 s); native caption playback worked. Bottom captions can overlap Vimeo's controls; Top is unobstructed. v0.4.0 captured 0.017–10.034 s, saved the draft and restored all three original cues after page reload. |
-| [TikTok](https://www.tiktok.com/@scarlet_may.1/video/6891028591107263749) (standalone video page) | Offline + persistence confirmed | DevTools showed the backing video has inline opacity: 0. Auto overlay displayed sample cues at both bottom and top during a 10-second replay (5.609–15.616 s). Edited a cue, replayed it visibly with wrapping, and exported all three corrected/timed demo SRT cues. Bottom can overlap TikTok metadata; Top is useful. v0.4.0 captured 5.523–15.531 s, restored all three cues after refresh, and visibly replayed them via Auto overlay. Fullscreen and other layouts remain unverified. |
-| [Facebook Video](https://www.facebook.com/aimediaAUS/videos/10155826910939220/) (public standalone video) | Offline confirmed (v0.4.0) | Dismissed optional login modal; captured 11.170–21.176 s, visibly replayed sample cues at Top, and verified exported three-cue SRT. Bottom can be hidden behind the logged-out banner; existing captions/title graphics may overlap. Session-only draft in this layout. |
-| [Instagram Reels](https://www.instagram.com/reel/DczbOBKDPlN/) (public standalone reel) | Offline confirmed (v0.4.0) | Dismissed optional signup modal; captured 10.177–20.180 s, visibly replayed bottom sample cues, and verified three-cue SRT. Session-only draft in this layout. |
-| [Rumble](https://rumble.com/v7cbcte-have-you-left-your-first-love-yeshuas-letter-to-ephesus-asl-bible-story-216.html) (regular video page) | Offline confirmed (v0.4.0) | Captured 4.434–14.437 s of main video after ad, visibly replayed top sample cues, and verified three-cue SRT. Bottom can overlap player controls. Session-only draft in this layout. |
-| Reddit / Library of Congress | Not tested | Access challenges prevented reaching playable media in the VM; not a SignSide capture failure. |
-| [Dailymotion](https://www.dailymotion.com/video/x829yw0) (regular watch page) | Not supported in tested layout | Video plays inside a cross-origin geo.dailymotion.com iframe; current top-level extension cannot access it. |
-| [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Whole_Earth,_Night.ogv) (media player modal) | Blocked in tested layout | Video plays, but Chrome denies readable canvas pixels. SignSide correctly refuses capture; no bypass. |
-| [MDN direct HTML5 MP4](https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4) | Offline confirmed (v0.2.4) | Five-second silent video captured with a ten-second selection, replayed sample cues at bottom and top. |
-
-Live IRIS 5 multi-segment SRT export and offline demo export were verified in real Chrome. The two live requests returned usable timings but the second phrase was semantically inaccurate; it was manually corrected against the reference. The workflow is a draft editor, not a guarantee of translation accuracy or precise cue alignment. Longer footage, sentence-boundary handling and fluent ASL review remain important. Other layouts, DRM/protected streams, live streams and other browsers remain unverified or unsupported. Always use authorized footage, follow each site's terms, and confirm permission to share a captured clip with Sign-Speak before sending. A successful technical test does not establish rights to use all videos from a site.
-
-## What is and isn't captured
-We draw only the HTML5 video element to a temporary canvas, not the tab, its audio, its comments, or the rest of the page. The extension does not write clips to disk. Unsent preview clips are discarded on source change, discard, send or close; an in-flight upload may briefly hold bytes in memory. Sign-Speak receives the selected clip only after explicit confirmation; its [customer terms](https://www.sign-speak.com/legal/customer) and your configured retention policy are separate from local behavior. This is not a promise of zero provider retention.
-
-Uses `activeTab`, not permanent website access. Works on eligible top-level HTML5 video where Chrome permits reading frames (typically same-origin or properly CORS-enabled sources). Cross-origin iframes, DRM/protected media, live/indefinite streams, unsupported codecs, seeking during capture, and restrictive pages are out of scope; it will not work on every website or necessarily on YouTube. Live recording requires H.264 MP4 support. No special treatment or protection bypass for any site. Player pauses and audio is muted during local capture; audio setting is restored. Original video is never modified or published. This is a preview/replay workflow, **not real-time interpretation**.
-
-## Development
-`node --test` covers request shape, translation stages, bounded polling, protection against automatic job resubmission, source changes, consent, player timing, draft ranges, gap navigation, keyboard focus, restoration and SRT with mocked players and transport. No network calls.
-    
-Desktop Chrome acceptance check (enable the debug flag in a separate development copy; no API key or quota needed for offline capture):
-1. On Player A, start a 5-second capture, then navigate the same tab to Player B before it finishes. Verify no partial result appears. Repeat on the same page by changing the video source rather than the page.
-2. Capture a 5-second segment beginning at 12 seconds in Offline demo, then capture another non-overlapping 5-second segment. Edit one cue and replay the entire draft and a single cue. Export the labeled demo SRT and confirm all six cues retain the original video times. Try an overlapping selection and confirm the earlier cues remain unchanged. Bottom/top caption position is not part of the SRT; use the original player to verify presentation.
-3. On a fresh 30-second synthetic fixture, capture 5 seconds at 12 seconds and another 5 seconds at 2 seconds. Confirm two green spans. Seek between them with a click, a drag and the keyboard. Check that the draft stays unchanged. Jump from the end to 0 seconds. Confirm the player pauses without recording. Explicitly capture the opening gap, then jump to the middle gap. Refresh, restore and check timing and wording. On a new sample draft, capture 29 seconds from the start and confirm the short tail is still visible with Jump disabled.
-4. Only for an authorized live test: review the selected clip before sending and use the sponsor’s integration sample or footage with permission. Confirm results never attach to a replacement video, and check the captions against the signer and exported SRT. Do not share a key or upload someone else’s YouTube clip. Two tiny HTML player layouts use the same programmatically generated video. Original source is MIT-licensed; no third-party video footage or API credentials included.
-
-Browser references: [Chrome activeTab permission](https://developer.chrome.com/docs/extensions/develop/concepts/activeTab), [Chrome scripting](https://developer.chrome.com/docs/extensions/reference/api/scripting), [HTML canvas media capture specification](https://w3c.github.io/mediacapture-fromelement/). This prototype deliberately captures the authorized video element rather than using broader tabCapture.
+[MIT license](LICENSE) · [Test suite](test/) · [Full-size screenshots](screenshots/) · [Back to top](#signside-066)

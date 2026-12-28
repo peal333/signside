@@ -121,6 +121,7 @@ test("worker accepts key changes only from options and returns no key to content
   const videoPage={...page,url:"https://www.youtube.com/watch?v=TwwryRXeJ5I"};
   const args={href:videoPage.url,source:"blob:https://www.youtube.com/example",duration:90,mode:"live"};
   const draft={ranges:[{start:0,end:4}],cues:[{start:0,end:4,text:"already paid"}]};
+  assert.equal((await call({type:"draft-load",...args,mode:"offline"},videoPage)).ok,true);
   assert.equal((await call({type:"draft-load",...args,mode:"demo"},videoPage)).ok,false);
   const saved=await call({type:"draft-save",...args,revision:null,draft},videoPage);
   assert.equal(saved.ok,true);
@@ -192,4 +193,40 @@ test("only Settings may update a model, with a local Glance default and no key o
     assert.equal((await send(read)).model,models[0]);
     assert.deepEqual(posted,models);
   }finally{globalThis.fetch=originalFetch;delete globalThis.chrome;}
+});
+
+test("Settings notifies open tabs without sharing key material, and a forced offline worker never submits",async()=>{
+  const storage=mock();let listener,openPanel,injected;
+  const options={id:"notification",url:"chrome-extension://notification/options.html"};
+  const video={id:"notification",tab:{id:1},frameId:0,url:"https://site.test/clip"};
+  const notices=[];
+  globalThis.chrome={
+    storage,action:{onClicked:{addListener(fn){openPanel=fn;}},async setBadgeText(){}},
+    scripting:{async executeScript(args){injected=args;}},
+    tabs:{async query(){return [{id:1},{id:2},{}];},async sendMessage(id,message,options){
+      notices.push({id,message,options});if(id===2)throw Error("No panel");
+    }},
+    runtime:{id:"notification",getURL:path=>"chrome-extension://notification/"+path,
+      onMessage:{addListener(fn){listener=fn;}}}
+  };
+  await import("../worker.js?test=announce");
+  const call=(m,s=options)=>new Promise((resolve,reject)=>{if(!listener(m,s,resolve))reject(Error("Not accepted"));});
+  const originalFetch=globalThis.fetch,core=globalThis.SignSideCore,originalForce=core.debugOffline;
+  let calls=0;
+  try{
+    await openPanel({id:1});
+    assert.deepEqual(injected,{target:{tabId:1},files:["core.js","panel.js","editor.js","content.js"]});
+    assert.equal((await call({type:"set-key",key:dummy,remember:true})).ok,true);
+    core.debugOffline=true;
+    globalThis.fetch=async()=>{calls++;throw Error("must stay offline");};
+    const response=await call({type:"recognize",model:core.defaultModel,confirmed:true,data:"A".repeat(64)},video);
+    assert.equal(response.ok,false);assert.match(response.error,/Offline testing is forced/);
+    assert.equal(calls,0);
+    assert.equal((await call({type:"clear-key"})).ok,true);
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.deepEqual(notices,[1,2,1,2].map(id=>({id,message:{type:"key-settings-changed"},options:{frameId:0}})));
+    assert.doesNotMatch(JSON.stringify(notices),/s8k_pk_/);
+  }finally{
+    core.debugOffline=originalForce;globalThis.fetch=originalFetch;delete globalThis.chrome;
+  }
 });

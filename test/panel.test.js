@@ -68,6 +68,44 @@ test("a pending delete confirmation cannot survive switching tabs",()=>{
   assert.equal(q("remove-draft").open,false);assert.equal(q("clear").dataset.confirm,"");
   assert.equal(q("clear").textContent,"Delete saved captions");
 });
+test("player shortcuts stay inside the panel through key release without blocking native input",()=>{
+  const {root}=mount();
+  for(const type of ["keydown","keypress","keyup"]){
+    for(const key of [" ","j","k","1","Tab","ArrowLeft"]){
+      let stopped=false;
+      const event=Object.assign(new Event(type,{cancelable:true}),{key,stopPropagation(){stopped=true;}});
+      root.dispatchEvent(event);
+      assert.equal(stopped,true,type+" "+key);
+      assert.equal(event.defaultPrevented,false,type+" "+key);
+    }
+  }
+});
+test("pages can recognize typing through the closed shadow root only while an editable field has focus",()=>{
+  const {root,ui}=mount();
+  const attrs=new Map();
+  root.host={setAttribute:(key,value)=>attrs.set(key,value),removeAttribute:key=>attrs.delete(key)};
+  assert.match(root.innerHTML,/id="panel"[^>]*contenteditable="false"/);
+  for(const [tagName,type] of [["TEXTAREA","textarea"],["INPUT","text"],["INPUT","number"]]){
+    Object.assign(root,{tagName,type});
+    root.dispatchEvent(new Event("focusin"));
+    assert.equal(attrs.get("contenteditable"),"true");
+    root.dispatchEvent(new Event("focusout"));
+    assert.equal(attrs.has("contenteditable"),false);
+  }
+  Object.assign(root,{tagName:"INPUT",type:"range"});root.dispatchEvent(new Event("focusin"));
+  assert.equal(attrs.has("contenteditable"),false);
+  root.tagName="TEXTAREA";root.dispatchEvent(new Event("focusin"));ui.close();
+  assert.equal(attrs.has("contenteditable"),false);
+});
+test("expanding a caption overrides a dragged textarea height without removing its collapsed size",()=>{
+  const {root}=mount();
+  // Chrome writes a normal inline height when a user drags the resize handle.
+  const expanded=root.innerHTML.match(/#draft-panel textarea\[data-expanded=true\]\s*\{([^}]+)\}/)?.[1];
+  assert.match(expanded,/height:\s*auto\s*!important/);
+  assert.match(expanded,/max-height:\s*none/);
+  assert.match(expanded,/resize:\s*none/);
+  assert.match(root.innerHTML,/#draft-panel textarea\s*\{[^}]*resize:\s*vertical/);
+});
 test("panel markup has unique IDs and accessible names reference real elements",()=>{
   const html=mount().root.innerHTML;
   const ids=[...html.matchAll(/\sid="([^"]+)"/g)].map(m=>m[1]);
@@ -81,6 +119,7 @@ test("panel markup has unique IDs and accessible names reference real elements",
   assert.match(html,/id="preview-title"[^>]*aria-describedby="clip-info clip-model"/);
   assert.match(html,/id="send-notice"[^>]*>[^<]*<span id="clip-model"/);
   assert.match(html,/id="send" aria-describedby="send-notice clip-info" disabled/);
+  assert.match(html,/#preview\s*\{[^}]*position:static/,"the standalone MP4 player must not float the preview over Send or Close");
 });
 
 test("translation announces stages without timer ticks and keeps keyboard focus on a safe tab",()=>{
