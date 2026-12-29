@@ -2,18 +2,22 @@
 
 <img src="icons/signside-128.png" width="68" align="right" alt="SignSide toolbar icon, a dark speech bubble on a mint square">
 
-**Draft English subtitles for American Sign Language (ASL) videos in Chrome.**
+**Empowering ASL creators**
 
-A Deaf teacher can share a signed lesson with English readers without a voice-over.
-Preview each clip before sending it to Sign-Speak IRIS 5, check the English against the signing, and export your corrections as a timed subtitle file (SRT).
+SignSide brings Sign-Speak IRIS 5 into Chrome to draft English subtitles for your American Sign Language (ASL) videos. Choose which clips to translate, then replay each phrase and refine the English until it captures what you meant. Adjust the timing to match your signing and export your subtitles as an SRT file.
 
-**No API key needed to write, import, replay or export captions.** Open a local video, work on a supported web player, or try a sample capture. Only ASL translation needs a key.
+**[▶ Watch demo (2:34)](https://youtu.be/Drml7sEfLFg)** · **[Download ZIP](https://github.com/peal333/signside/archive/refs/heads/main.zip)** · [Install](#install-in-chrome) · [Try without a key](#try-without-a-key) · [Edit captions](#fix-a-caption) · [Translate ASL](#translate-an-asl-clip) · [How it works](#how-signside-uses-iris-5) · [Run tests](#run-tests)
 
-**[Download ZIP](https://github.com/peal333/signside/archive/refs/heads/main.zip)** · [Install](#install-in-chrome) · [Try without a key](#try-without-a-key) · [Edit captions](#fix-a-caption) · [Translate ASL](#translate-an-asl-clip) · [How it works](#how-signside-uses-iris-5) · [Run tests](#run-tests)
+[![Watch the SignSide demo on YouTube. A signer appears beside the English caption editor, with their face blurred for privacy.](https://i.ytimg.com/vi/Drml7sEfLFg/maxresdefault.jpg)](https://youtu.be/Drml7sEfLFg)
 
-![A local flower video paused on “The petals unfold.” The adjacent My captions editor shows both timed lines, Import SRT, Replay captions and Export SRT.](screenshots/local-video.jpg)
+## Built for the IRIS 5 Hackathon
 
-*The [two example captions](demo/flower.srt) describe [MDN’s CC0 flower clip](https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4). The [live test notes](QA-NOTES.md#v050-release-ui-candidate) document a separate IRIS 5 trial with authorized ASL footage.*
+The original SignSide prototype ran offline. The [hackathon version](https://www.sign-speak.com/hackathon) added [IRIS 5 translation](#how-signside-uses-iris-5) and a keyboard-accessible timeline for reviewing each phrase in context.
+
+- **Choose what you share.** Select a passage in a local video or supported web player. Preview the exact video-only clip before sending it to Sign-Speak.
+- **[Caption in any order](#caption-in-any-order).** Start halfway through a lesson, jump back to fill a gap and export one SRT in playback order.
+- **Keep the signing visible.** Move the web panel to either side and preview captions at the top or bottom so you can see the signer’s hands and facial expressions.
+- **[Correct one phrase](#fix-a-caption).** Replay the line and adjust its wording or timing locally without another upload or API charge.
 
 ## Install in Chrome
 
@@ -34,6 +38,8 @@ Use **desktop Chrome 121 or newer**. One installation covers offline editing and
 
 ## Try without a key
 
+You can write, import, replay and export captions without an API key. Only ASL translation needs a key.
+
 ### Open a local video
 
 1. Pick a video that Chrome can play. To follow the walkthrough, save the [five-second flower MP4](https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4) to your device. After downloading it, you can disconnect from the internet.
@@ -49,6 +55,10 @@ The [local player](screenshots/local-start.png) needs no server, terminal or fil
 3. Choose **Replay cue** on the second line. The video should pause on “The petals unfold.” Edit the words, then choose **Export SRT**. Open `signside-captions.srt` to verify the edit. The second line starts at `00:00:02,200`.
 
 **Already have captions?** **Merge captions** keeps both sets when their times don’t overlap. **Replace my captions** changes only this video’s **My captions** draft. You can cancel before applying, or undo the import afterward. Sample and translation drafts stay separate.
+
+![A local flower video paused on “The petals unfold.” The adjacent My captions editor shows both timed lines, Import SRT, Replay captions and Export SRT.](screenshots/local-video.jpg)
+
+*The [two example captions](demo/flower.srt) describe [MDN’s CC0 flower clip](https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4).*
 
 <details>
 <summary>File format, timing and longer videos</summary>
@@ -201,6 +211,7 @@ This flower clip was discarded without sending it.*
 
 **Why review matters.** In a [two-clip ASL trial on 0.3.1](https://github.com/peal333/signside/commit/b12b825c1ef596b0d609e2856a80a3df77198b95), IRIS 5 returned usable timings but missed the meaning of the second phrase.
 The reviewer corrected it and exported both lines together at no extra API cost.
+The [live test notes](QA-NOTES.md#v050-release-ui-candidate) document a separate IRIS 5 trial with authorized ASL footage.
 
 ## Caption in any order
 
@@ -262,12 +273,9 @@ Use [SignSide without a key](#try-without-a-key). Any 30-second video works. To 
 
 ## How SignSide uses IRIS 5
 
-The 0.1.0 prototype ran offline.
-The [IRIS 5 Hackathon](https://www.sign-speak.com/hackathon) version adds translation for approved clips, a private preview, checks for video changes, a keyboard-accessible timeline, saved corrections and combined SRT export.
-
 1. **Capture locally.** Clicking SignSide grants [temporary access to the tab](https://developer.chrome.com/docs/extensions/develop/concepts/activeTab).
    The [capture code](content.js) draws only video frames to a canvas.
-   Audio, comments and the rest of the page stay out of the clip.
+   Audio, comments and the rest of the page stay out of the clip. If the source video changes, SignSide discards the unsent preview.
 2. **Translate on approval.** The [worker](worker.js) sends one video-only MP4 inline to [`POST /v1/sign/translations`](https://docs.sign-speak.com/api-reference/sign/translate-a-sign-language-video-to-text).
    If the `202 Accepted` response reports a pending job, the [API adapter](api.js) polls `GET /v1/sign/translations/{id}` up to 64 times.
    SignSide never resubmits automatically. A late result can’t attach to a different video.
